@@ -8,7 +8,7 @@ All fonts are under the SIL Open Font License (`OFL-*.txt`).
 | `IBMPlexMono-Regular.ttf` | IBM Plex Mono | the log |
 | `ShareTechMono-Regular.ttf` | Share Tech Mono | labels |
 | `VT323-Regular.ttf` | VT323 | the LCD |
-| `SairaExpanded-BlackItalic-wordmark.ttf` | Saira | the "M-FLASHER" wordmark (`src/wordmark.rs`) and the icon's M |
+| `SairaExpanded-BlackItalic-wordmark.ttf` | Saira | the "M-PAD-FLASHER" wordmark (`src/wordmark.rs`) and the icon's M |
 
 The wordmark font is the variable Saira Italic from Google Fonts
 (`ofl/saira/Saira-Italic[wdth,wght].ttf`) as a static Expanded Black instance,
@@ -17,8 +17,8 @@ outline) and only the wordmark's letters kept, with fontTools and skia-pathops:
 
 ```sh
 fonttools varLib.instancer 'Saira-Italic[wdth,wght].ttf' wdth=125 wght=900 --remove-overlaps -o SairaExpanded-BlackItalic.ttf
-pyftsubset SairaExpanded-BlackItalic.ttf --text=M-FLASHER --layout-features= --output-file=SairaExpanded-BlackItalic-wordmark.ttf
+pyftsubset SairaExpanded-BlackItalic.ttf --text=M-PAD-FLASHER --layout-features= --output-file=SairaExpanded-BlackItalic-wordmark.ttf
 ```
 
 `icon-256.png` is the window's icon on macOS; `../macos/render.sh` makes it,
-`../linux/m-flasher.png` and `../windows/m-flasher.ico` from `../macos/icon.svg`.
+`../linux/m-pad-flasher.png` and `../windows/m-pad-flasher.ico` from `../macos/icon.svg`.

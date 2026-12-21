@@ -1789,7 +1789,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "m-flasher"
+name = "m-pad-flasher"
 version = "0.13.0"
 dependencies = [
  "chrono",
@@ -1799,6 +1799,7 @@ dependencies = [
  "log",
  "lyon_tessellation",
  "midir",
+ "miniz_oxide 0.8.9",
  "rfd",
  "rusb",
  "sha2",

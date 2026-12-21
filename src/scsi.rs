@@ -1,5 +1,7 @@
 //! SCSI pass-through to the chip's USB download mode, which shows up as a USB
-//! disk (vendor "WL82", product "UBOOT1.00", USB 4C4A:8057).
+//! disk: vendor "WL82", product "UBOOT1.00", USB 4C4A:8057 on the AC791N
+//! (FM-1, SMK-37); vendor "BR25", USB 4C4A:2542 on the BR25 (the Pocket pads).
+//! See chip.rs.
 //!
 //! Linux: the SCSI generic driver (/dev/sgN, SG_IO). Windows:
 //! \\.\PhysicalDriveN with IOCTL_SCSI_PASS_THROUGH_DIRECT, which needs
@@ -11,12 +13,6 @@
 
 use std::fmt;
 
-pub const VENDOR: &str = "WL82";
-pub const PRODUCT: &str = "UBOOT1.00";
-#[cfg(windows)]
-const USB_VID: u16 = 0x4C4A;
-#[cfg(windows)]
-const USB_PID: u16 = 0x8057;
 #[cfg(any(windows, all(target_os = "linux", not(feature = "usb"))))]
 const TIMEOUT_S: u32 = 10;
 
@@ -177,7 +173,7 @@ mod imp {
             let base = format!("/sys/class/scsi_generic/{name}/device");
             let read = |f: &str| std::fs::read_to_string(format!("{base}/{f}")).map(|s| s.trim().to_string());
             if let (Ok(v), Ok(m)) = (read("vendor"), read("model")) {
-                if v == VENDOR && m == PRODUCT {
+                if crate::chip::Chip::from_inquiry(&v, &m).is_some() {
                     out.push((format!("/dev/{name}"), format!("{v} {m} (/dev/{name})")));
                 }
             }
@@ -316,7 +312,7 @@ mod imp {
                 if e == ERROR_ACCESS_DENIED {
                     // only with administrator rights: without, the helper is used (Device::open)
                     return Err(ScsiError::Failed(format!(
-                        "command {} refused by Windows (access denied, error 5) although M-Flasher has administrator \
+                        "command {} refused by Windows (access denied, error 5) although M-Pad-Flasher has administrator \
                          rights: security software or a policy that blocks removable drives can do that",
                         cmd_name(cdb)
                     )));
@@ -424,16 +420,18 @@ mod imp {
         (ok != 0).then_some(n.DeviceNumber)
     }
 
-    /// Whether the device node or one above it is the unit's USB device
-    /// (USB\VID_4C4A&PID_8057\..., or an interface of it).
+    /// Whether the device node or one above it is a unit's USB device in
+    /// download mode (USB\VID_4C4A&PID_8057\... or PID_2542, or an interface of it).
     fn on_unit_usb(mut node: u32) -> bool {
-        let id = format!("VID_{:04X}&PID_{:04X}", super::USB_VID, super::USB_PID);
+        let ids: Vec<String> = crate::chip::CHIPS.iter()
+            .map(|c| format!("VID_{:04X}&PID_{:04X}", crate::chip::USB_VID, c.usb_pid())).collect();
         for _ in 0..8 {
             let mut buf = [0u16; MAX_DEVICE_ID_LEN as usize + 1];
             // SAFETY: buf holds MAX_DEVICE_ID_LEN characters and the NUL.
             if unsafe { CM_Get_Device_IDW(node, buf.as_mut_ptr(), buf.len() as u32, 0) } == CR_SUCCESS {
                 let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                if String::from_utf16_lossy(&buf[..end]).to_ascii_uppercase().contains(&id) {
+                let this = String::from_utf16_lossy(&buf[..end]).to_ascii_uppercase();
+                if ids.iter().any(|id| this.contains(id)) {
                     return true;
                 }
             }
@@ -482,7 +480,7 @@ mod imp {
             let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
             let iface_path = String::from_utf16_lossy(&wide[..end]);
             if let (Some((v, p)), Some(n)) = (query_ids(&iface_path), disk_number(&iface_path)) {
-                if v == VENDOR && p == PRODUCT {
+                if crate::chip::Chip::from_inquiry(&v, &p).is_some() {
                     out.push((n, format!(r"\\.\PhysicalDrive{n}"), format!("{v} {p} (disk {n})")));
                 }
             }
@@ -539,11 +537,11 @@ mod imp {
 pub use imp::{Device, find_devices};
 
 /// What to do when `needs_sg_driver`, for the window and the command line.
-pub const SG_DRIVER: &str = "a unit is in download mode, but Linux's SCSI generic driver, which M-Flasher reaches it \
+pub const SG_DRIVER: &str = "a unit is in download mode, but Linux's SCSI generic driver, which M-Pad-Flasher reaches it \
                              through, is not loaded: run `sudo modprobe sg`, then try again";
 
 /// Linux: a unit is in download mode on USB, but the SCSI generic driver that
-/// M-Flasher finds it through isn't loaded.
+/// M-Pad-Flasher finds it through isn't loaded.
 #[cfg(all(target_os = "linux", not(feature = "usb")))]
 pub fn needs_sg_driver() -> bool {
     use std::path::Path;
@@ -564,6 +562,7 @@ pub(crate) fn sg_missing_for_unit(sg_class: &std::path::Path, usb_devices: &std:
     let Ok(dir) = std::fs::read_dir(usb_devices) else { return false };
     dir.flatten().any(|e| {
         let read = |f: &str| std::fs::read_to_string(e.path().join(f)).unwrap_or_default();
-        read("idVendor").trim() == "4c4a" && read("idProduct").trim() == "8057"
+        let hex = |f: &str| u16::from_str_radix(read(f).trim(), 16).ok();
+        matches!((hex("idVendor"), hex("idProduct")), (Some(v), Some(p)) if crate::chip::Chip::from_usb(v, p).is_some())
     })
 }

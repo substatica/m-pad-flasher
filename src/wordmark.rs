@@ -1,4 +1,4 @@
-//! The "M-FLASHER" wordmark, after 1980s synthesizer lettering: the M cut
+//! The "M-PAD-FLASHER" wordmark, after 1980s synthesizer lettering: the M cut
 //! into horizontal stripes, "-FLASHER" in outline. Drawn from the letter
 //! outlines of Saira Expanded Black Italic (OFL; a static instance with the
 //! overlapping contours merged, cut down to these letters: assets/README.md),
@@ -13,7 +13,7 @@ use skrifa::{FontRef, MetadataProvider};
 use std::sync::OnceLock;
 
 const FONT: &[u8] = include_bytes!("../assets/SairaExpanded-BlackItalic-wordmark.ttf");
-const TEXT: &str = "M-FLASHER";
+const TEXT: &str = "M-PAD-FLASHER";
 /// Stripes in the M, and how much of each period is stripe.
 const STRIPES: usize = 6;
 const FILL: f32 = 0.68;

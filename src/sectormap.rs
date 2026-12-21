@@ -1,5 +1,6 @@
-//! The flash as 256 sectors of 4 KiB (a 16 x 16 map), each labelled with the
-//! region it belongs to, from the unit's own file tables.
+//! The flash as sectors of 4 KiB (16 to a row: 256 for 1 MiB, 128 for a
+//! Pocket's 512 KiB), each labelled with the region it belongs to, from the
+//! unit's own file tables.
 
 use crate::boards::{Board, KEY_MAC, SMK37};
 use crate::formats::{BOOT_AREA, SECTOR, app_table};
@@ -40,10 +41,10 @@ impl Region {
     }
 }
 
-fn region_of(name: &str) -> Option<Region> {
+pub(crate) fn region_of(name: &str) -> Option<Region> {
     Some(match name {
         "VM" => Region::Settings,
-        "BTIF" => Region::Pairings,
+        "BTIF" | "EXIF" => Region::Pairings,
         "USRTRIM" => Region::Calibration,
         "USRFLASH" => Region::Presets,
         "SEQ64" => Region::Sequences,
@@ -68,6 +69,9 @@ fn stock(board: &Board) -> &'static [(Region, usize, usize)] {
 }
 
 pub fn sector_map(flash: &[u8], key: u16, board: Option<&Board>) -> Vec<Region> {
+    if flash.len() == crate::pocket::FLASH_SIZE {
+        return crate::pocket::sector_map(flash, key);
+    }
     let n = flash.len() / SECTOR;
     let mut out = vec![Region::Free; n];
     let mut mark = |r: Region, start: usize, end: usize| {

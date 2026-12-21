@@ -1,7 +1,7 @@
 # Linux packages (.deb, .rpm) with nFPM: made by build.sh, which generates
 # the files under target/package-files first. ARCH is amd64 or arm64 (named
 # for the deb and rpm conventions by nFPM).
-name: m-flasher
+name: m-pad-flasher
 version: ${VERSION}
 release: 1
 changelog: target/package-files/changelog.yml
@@ -9,62 +9,64 @@ arch: ${ARCH}
 platform: linux
 section: utils
 priority: optional
-maintainer: Julius Vitkauskas <zadintuvas@gmail.com>
-vendor: Julius Vitkauskas
-homepage: https://github.com/jvitkauskas/m-flasher
+maintainer: substatica <substatica@users.noreply.github.com>
+vendor: substatica
+homepage: https://github.com/substatica/m-pad-flasher
 license: MIT AND OFL-1.1
 description: |-
-  Firmware backup and flasher for M-VAVE FM-1 and SMK-37 synthesizers
+  Firmware backup and flasher for M-VAVE FM-1, SMK-37 and SMC-PAD Pocket
   Back up, restore and reinstall the firmware of an M-VAVE FM-1 or SMK-37
-  Pro / Elite over USB, and install m-bootloader. It talks to the
+  Pro / Elite over USB, and install m-bootloader; back up and restore the
+  M-VAVE SMC-PAD Pocket and Donner Starrypad Mini. It talks to the
   chip's built-in USB download mode, so it also works when the firmware on
-  the unit is broken. A window and a command line.
+  the unit is broken. A window and a command line. A fork of M-Flasher by
+  Julius Vitkauskas.
 
 contents:
-  - src: target/release/m-flasher
-    dst: /usr/bin/m-flasher
+  - src: target/release/m-pad-flasher
+    dst: /usr/bin/m-pad-flasher
     file_info: { mode: 0755 }
-  - src: linux/70-m-flasher.rules
-    dst: /usr/lib/udev/rules.d/70-m-flasher.rules
+  - src: linux/70-m-pad-flasher.rules
+    dst: /usr/lib/udev/rules.d/70-m-pad-flasher.rules
     file_info: { mode: 0644 }
   - src: linux/package/modules-load.conf
-    dst: /usr/lib/modules-load.d/m-flasher.conf
+    dst: /usr/lib/modules-load.d/m-pad-flasher.conf
     file_info: { mode: 0644 }
-  - src: linux/package/io.github.jvitkauskas.m-flasher.desktop
-    dst: /usr/share/applications/io.github.jvitkauskas.m-flasher.desktop
+  - src: linux/package/io.github.substatica.m-pad-flasher.desktop
+    dst: /usr/share/applications/io.github.substatica.m-pad-flasher.desktop
     file_info: { mode: 0644 }
-  - src: target/package-files/io.github.jvitkauskas.m-flasher.metainfo.xml
-    dst: /usr/share/metainfo/io.github.jvitkauskas.m-flasher.metainfo.xml
+  - src: target/package-files/io.github.substatica.m-pad-flasher.metainfo.xml
+    dst: /usr/share/metainfo/io.github.substatica.m-pad-flasher.metainfo.xml
     file_info: { mode: 0644 }
-  - src: linux/m-flasher.png
-    dst: /usr/share/icons/hicolor/256x256/apps/io.github.jvitkauskas.m-flasher.png
+  - src: linux/m-pad-flasher.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.substatica.m-pad-flasher.png
     file_info: { mode: 0644 }
   # (documentation is marked as such in the rpm; nFPM leaves files of that
   # type out of a deb, so the deb lists them plainly)
   - src: README.md
-    dst: /usr/share/doc/m-flasher/README.md
+    dst: /usr/share/doc/m-pad-flasher/README.md
     packager: deb
     file_info: { mode: 0644 }
   - src: README.md
-    dst: /usr/share/doc/m-flasher/README.md
+    dst: /usr/share/doc/m-pad-flasher/README.md
     type: doc
     packager: rpm
     file_info: { mode: 0644 }
-  - src: target/package-files/m-flasher.1.gz
-    dst: /usr/share/man/man1/m-flasher.1.gz
+  - src: target/package-files/m-pad-flasher.1.gz
+    dst: /usr/share/man/man1/m-pad-flasher.1.gz
     packager: deb
     file_info: { mode: 0644 }
-  - src: target/package-files/m-flasher.1.gz
-    dst: /usr/share/man/man1/m-flasher.1.gz
+  - src: target/package-files/m-pad-flasher.1.gz
+    dst: /usr/share/man/man1/m-pad-flasher.1.gz
     type: doc
     packager: rpm
     file_info: { mode: 0644 }
   - src: linux/package/copyright
-    dst: /usr/share/doc/m-flasher/copyright
+    dst: /usr/share/doc/m-pad-flasher/copyright
     packager: deb
     file_info: { mode: 0644 }
   - src: LICENSE
-    dst: /usr/share/licenses/m-flasher/LICENSE
+    dst: /usr/share/licenses/m-pad-flasher/LICENSE
     type: license
     packager: rpm
     file_info: { mode: 0644 }
@@ -113,4 +115,4 @@ overrides:
 
 rpm:
   group: Applications/System
-  summary: Firmware backup and flasher for M-VAVE FM-1 and SMK-37 synthesizers
+  summary: Firmware backup and flasher for M-VAVE FM-1, SMK-37 and SMC-PAD Pocket

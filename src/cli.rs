@@ -1,7 +1,7 @@
 //! Command-line mode (the same operations as the window):
 //!
 //! ```text
-//! m-flasher find | download-mode | restart | info | backup [DIR] | restore BACKUP.bin [--keep-bootloader]
+//! m-pad-flasher find | download-mode | restart | info | backup [DIR] | restore BACKUP.bin [--keep-bootloader]
 //!           firmware PACKAGE.fwsc
 //!           bootloader [--stock PACKAGE.fwsc | --file UBOOT.boot]
 //!           run-ram IMAGE --addr ADDR [--call OPCODE]... [--read ADDR:LEN -o OUT]
@@ -15,19 +15,19 @@ use crate::scsi::{Device, ScsiError, find_devices};
 use std::io::Write;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: m-flasher [find | download-mode [--port NAME] | restart | info | backup [DIR] | restore BACKUP.bin [--keep-bootloader] |
+const USAGE: &str = "usage: m-pad-flasher [find | download-mode [--port NAME] | restart | info | backup [DIR] | restore BACKUP.bin [--keep-bootloader] |
                  firmware PACKAGE.fwsc |
                  bootloader [--stock PACKAGE.fwsc | --file UBOOT.boot] |
                  run-ram IMAGE --addr ADDR [--call OPCODE]... [--read ADDR:LEN -o OUT]]
        options: --device PATH  --board fm1|smk37  --backup-dir DIR  --yes
                 --port NAME (download-mode: the unit's MIDI port, when its name isn't recognised)
                 --restart (restore, firmware, bootloader: start the unit when written)
-       without arguments: the window (`m-flasher run-ram --help`: the run-ram command)";
+       without arguments: the window (`m-pad-flasher run-ram --help`: the run-ram command)";
 
-const RUN_RAM_HELP: &str = "usage: m-flasher run-ram IMAGE --addr ADDR [--call OPCODE]... [--read ADDR:LEN -o OUT] [--device PATH]
+const RUN_RAM_HELP: &str = "usage: m-pad-flasher run-ram IMAGE --addr ADDR [--call OPCODE]... [--read ADDR:LEN -o OUT] [--device PATH]
 
 Runs your own program in the unit's RAM, through the chip's download mode, and
-talks to it. It does not start M-Flasher's flash loader and does not touch the
+talks to it. It does not start M-Pad-Flasher's flash loader and does not touch the
 flash; it works the same when the loader is already running. The program runs
 until the unit is switched off and on again. A program that doesn't return to
 the ROM takes USB down, so the jump can't be confirmed; that isn't an error.
@@ -37,7 +37,7 @@ the ROM takes USB down, so the jump can't be confirmed; that isn't an error.
   --addr ADDR   hex (0x optional), within 0x01C20000..0x01C7FD80 (the flash
                 loader's two 32 KiB slots and the app slot from 0x01C30000); the
                 image must end by 0x01C7FD80. The uploaded program replaces
-                a running M-Flasher loader that is in the same slot: refused
+                a running M-Pad-Flasher loader that is in the same slot: refused
   --call OPCODE a 16-bit hex opcode (repeat for more): sends the 16-byte command
                 (opcode big endian, rest FF) and prints the 16-byte answer in hex,
                 in which the program echoes the opcode. Not sent: FB00 FB01 FB04
@@ -56,7 +56,7 @@ pub fn default_backup_dir() -> PathBuf {
     #[cfg(unix)]
     let home = sudo_user_home().unwrap_or(home);
     let docs = home.join("Documents");
-    (if docs.is_dir() { docs } else { home }).join("M-Flasher").join("backups")
+    (if docs.is_dir() { docs } else { home }).join("M-Pad-Flasher").join("backups")
 }
 
 /// The home folder of the user who ran sudo, when running as root under it.
@@ -142,8 +142,13 @@ fn download_mode(port: Option<String>) -> Result<(), Error> {
 fn restart(path: &str) -> Result<(), Error> {
     let mut c = Connection::open(path, Device::open(path)?)?;
     let addr = c.restart()?;
+    let pocket = c.chip() == crate::chip::Chip::Br25;
     drop(c);
-    println!("Sent the restart (a 34-byte program at 0x{addr:08X}); waiting for the unit to reset");
+    if pocket {
+        println!("Sent the restart to the Pocket loader at 0x{addr:05X}; waiting for the unit to reset");
+    } else {
+        println!("Sent the restart (a 34-byte program at 0x{addr:08X}); waiting for the unit to reset");
+    }
     let gone = (0..20).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(250));
         !find_devices().iter().any(|(p, _)| p == path)
@@ -178,10 +183,10 @@ fn pick_device(device: Option<String>) -> Result<String, Error> {
     let devs = find_devices();
     match devs.len() {
         0 if !crate::midi::find_units().is_empty() => {
-            Err(Error::Refused("the unit is running, not in download mode: `m-flasher download-mode` switches it".into()))
+            Err(Error::Refused("the unit is running, not in download mode: `m-pad-flasher download-mode` switches it".into()))
         }
         0 if crate::scsi::needs_sg_driver() => Err(Error::Refused(SG_DRIVER.into())),
-        0 => Err(Error::Refused("no unit in download mode found (a USB disk \"WL82 UBOOT1.00\")".into())),
+        0 => Err(Error::Refused("no unit in download mode found (a USB disk \"WL82 UBOOT1.00\" or \"BR25 UBOOT1.00\")".into())),
         1 => Ok(devs[0].0.clone()),
         _ => Err(Error::Refused("more than one unit in download mode: connect only one, or pass --device".into())),
     }
@@ -309,7 +314,7 @@ fn main(args: Vec<String>) -> Result<(), Error> {
             "--with-bootloader" => {
                 return Err(Error::Refused("--with-bootloader was removed: installing firmware keeps the unit's \
                                            bootloader. To put back a package's stock bootloader, use \
-                                           `m-flasher bootloader --stock PACKAGE.fwsc`"
+                                           `m-pad-flasher bootloader --stock PACKAGE.fwsc`"
                     .into()));
             }
             "--wipe-settings" => {
@@ -394,8 +399,8 @@ fn main(args: Vec<String>) -> Result<(), Error> {
     let conn = Connection::start(&path, Device::open(&path)?, &mut log)?;
     let mut s = Session::open(conn, backup_dir, &mut log, &mut progress)?;
     let (retried, last) = crate::jl::Flash::retries(&s.dev);
-    if retried > 0 {
-        log(format!("{retried} USB transfers had to be sent again (last: {last}): check the cable and port"));
+    if let Some(note) = crate::ops::retry_note(crate::jl::Flash::chip(&s.dev), retried, &last, false) {
+        log(note);
     }
     if let Some(b) = board {
         s.board_override = Some(board_from_key(&b).ok_or_else(|| Error::Refused(format!("unknown board {b}")))?);
@@ -416,8 +421,7 @@ fn main(args: Vec<String>) -> Result<(), Error> {
         }
         "restore" => {
             let f = pos.get(1).ok_or_else(|| Error::Refused(USAGE.into()))?;
-            let data = read(f)?;
-            crate::ops::check_backup_file(std::path::Path::new(f), &data)?;
+            let data = crate::ops::read_backup(std::path::Path::new(f))?;
             s.plan_restore(&data, crate::ops::backup_unit_id(std::path::Path::new(f)).as_deref(), keep_boot)?
         }
         "firmware" => s.plan_firmware(&read(pos.get(1).ok_or_else(|| Error::Refused(USAGE.into()))?)?)?,

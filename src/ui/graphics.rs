@@ -119,7 +119,7 @@ pub(super) fn run() -> Result<(), String> {
             log::set_max_level(log::LevelFilter::Error);
         }
         let mut startup = Some(startup_hook(backend, failures, crate::window_error));
-        let result = eframe::run_native("M-Flasher", options, Box::new(|cc| {
+        let result = eframe::run_native("M-Pad-Flasher", options, Box::new(|cc| {
             if let Some(restore) = startup.take() {
                 restore();
             }

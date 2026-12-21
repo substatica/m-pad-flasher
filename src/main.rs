@@ -1,11 +1,13 @@
-//! M-Flasher: back up, restore and reinstall the firmware of the M-VAVE FM-1
+//! M-Pad-Flasher: back up, restore and reinstall the firmware of the M-VAVE FM-1
 //! and SMK-37 Pro / Elite through the chip's USB download mode, and install
-//! m-bootloader. Without arguments: the window; with arguments: the
-//! command line.
+//! m-bootloader; back up and restore the M-VAVE SMC-PAD Pocket and Donner
+//! Starrypad Mini (pocket.rs). A fork of M-Flasher by Julius Vitkauskas.
+//! Without arguments: the window; with arguments: the command line.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod boards;
+mod chip;
 mod cli;
 mod controller;
 mod firmware;
@@ -14,6 +16,7 @@ mod formats;
 mod jl;
 mod midi;
 mod ops;
+mod pocket;
 mod scsi;
 mod sectormap;
 #[cfg(test)]
@@ -60,10 +63,10 @@ fn window_error(error: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
     let text = format!(
-        "Cannot open the window.\n\n{error}\n\nPress Ctrl+C to copy this message.\nThe command line works without a window. Run M-Flasher --help."
+        "Cannot open the window.\n\n{error}\n\nPress Ctrl+C to copy this message.\nThe command line works without a window. Run M-Pad-Flasher --help."
     );
     // SAFETY: both are valid NUL-terminated strings; no owner window
-    unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("M-Flasher").as_ptr(), MB_ICONERROR | MB_OK) };
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("M-Pad-Flasher").as_ptr(), MB_ICONERROR | MB_OK) };
 }
 
 /// Why the window cannot open on this Linux desktop, if it cannot: checked
@@ -72,12 +75,12 @@ fn window_error(error: &str) {
 fn linux_display_problem() -> Option<String> {
     let set = |v| std::env::var_os(v).is_some_and(|s| !s.is_empty());
     let sudo = if set("SUDO_USER") {
-        " sudo hides the desktop session: install the udev rule and run M-Flasher without sudo (see README.txt)."
+        " sudo hides the desktop session: install the udev rule and run M-Pad-Flasher without sudo (see README.txt)."
     } else {
         ""
     };
     if !set("WAYLAND_DISPLAY") && !set("DISPLAY") {
-        return Some(format!("no desktop session (neither WAYLAND_DISPLAY nor DISPLAY is set).{sudo} The command line works without one: m-flasher --help"));
+        return Some(format!("no desktop session (neither WAYLAND_DISPLAY nor DISPLAY is set).{sudo} The command line works without one: m-pad-flasher --help"));
     }
     // X11 (no Wayland session): the keyboard library's X11 part, which a
     // Wayland desktop may not have installed

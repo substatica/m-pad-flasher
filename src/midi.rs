@@ -24,8 +24,13 @@ pub const SOFT_KEY: [u8; 6] = [0xF0, 0x22, 0x24, 0x35, 0x7D, 0xF7];
 /// Names under which the units appear on USB MIDI, each unit with the
 /// spellings its name may take. Nothing else is sent the soft key unless the
 /// user chooses the port.
-const NAMES: [(&str, &[&str]); 3] =
-    [("FM-1", &["FM-1", "FM1", "MiniFM"]), ("SMK-37", &["SMK-37", "SMK37"]), ("Felucca", &["Felucca"])];
+/// "Pocket Pad FM-1" comes first: its name holds "FM-1" too.
+const NAMES: [(&str, &[&str]); 4] = [
+    ("Pocket Pad FM-1", &["Pocket Pad", "SMC-PAD"]),
+    ("FM-1", &["FM-1", "FM1", "MiniFM"]),
+    ("SMK-37", &["SMK-37", "SMK37"]),
+    ("Felucca", &["Felucca"]),
+];
 
 /// Ports the user chose that then showed up in download mode (lowercase):
 /// taken for units, under their own names, until the program ends.
@@ -408,11 +413,11 @@ mod sys {
             ioctl(f, CLIENT_ID, &mut me).map_err(|e| failed("sequencer client", e))?;
             let mut info: ClientInfo = zeroed();
             info.client = me;
-            info.name[..9].copy_from_slice(b"M-Flasher");
+            info.name[..9].copy_from_slice(b"M-Pad-Flasher");
             let _ = ioctl(f, SET_CLIENT_INFO, &mut info); // only a name for others to see
             let mut port: PortInfo = zeroed();
             port.addr = Addr { client: me as u8, port: 0 };
-            port.name[..9].copy_from_slice(b"M-Flasher");
+            port.name[..9].copy_from_slice(b"M-Pad-Flasher");
             port.capability = CAP_READ | CAP_SUBS_READ;
             port.kind = TYPE_MIDI_GENERIC | TYPE_APPLICATION;
             ioctl(f, CREATE_PORT, &mut port).map_err(|e| failed("sequencer port", e))?;
@@ -481,7 +486,7 @@ mod sys {
     pub fn ports() -> Vec<(String, Port)> {
         LISTER.with_borrow_mut(|lister| {
             if lister.is_none() {
-                *lister = MidiOutput::new("M-Flasher").ok();
+                *lister = MidiOutput::new("M-Pad-Flasher").ok();
             }
             let Some(out) = lister.as_ref() else { return vec![] };
             refresh();
@@ -490,7 +495,7 @@ mod sys {
     }
 
     pub fn send(p: &Port, msg: &[u8]) -> Result<(), String> {
-        let out = MidiOutput::new("M-Flasher").map_err(|e| e.to_string())?;
+        let out = MidiOutput::new("M-Pad-Flasher").map_err(|e| e.to_string())?;
         let mut conn = out.connect(&p.0, "soft key").map_err(|e| e.to_string())?;
         conn.send(msg).map_err(|e| e.to_string())?;
         conn.close();
@@ -532,6 +537,10 @@ mod tests {
         // the Fame MiniFM, the FM-1 under another name
         let m = names(&["MIDIOUT2 (MiniFM Midi)", "MiniFM Midi"]);
         assert_eq!(first_ports(&m), vec![1]);
+        // a Pocket running Pocket Pad FM-1 next to an FM-1: two units, not one
+        let p = names(&["Pocket Pad FM-1", "FM-1"]);
+        assert_eq!(first_ports(&p), vec![0, 1]);
+        assert_eq!(unit_of("Pocket Pad FM-1").as_deref(), Some("Pocket Pad FM-1"));
     }
 
     #[test]

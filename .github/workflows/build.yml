@@ -42,15 +42,15 @@ jobs:
       - run: cargo build --release
       - name: Package
         run: |
-          mkdir -p pkg/m-flasher
-          cp target/release/m-flasher linux/70-m-flasher.rules linux/m-flasher.png linux/README.txt LICENSE pkg/m-flasher/
-          tar -C pkg -czf m-flasher-linux-${{ matrix.arch }}.tar.gz m-flasher
-          ls -l target/release/m-flasher m-flasher-linux-${{ matrix.arch }}.tar.gz
-          file target/release/m-flasher
+          mkdir -p pkg/m-pad-flasher
+          cp target/release/m-pad-flasher linux/70-m-pad-flasher.rules linux/m-pad-flasher.png linux/README.txt LICENSE pkg/m-pad-flasher/
+          tar -C pkg -czf m-pad-flasher-linux-${{ matrix.arch }}.tar.gz m-pad-flasher
+          ls -l target/release/m-pad-flasher m-pad-flasher-linux-${{ matrix.arch }}.tar.gz
+          file target/release/m-pad-flasher
       - uses: actions/upload-artifact@v7
         with:
-          name: m-flasher-linux-${{ matrix.arch }}
-          path: m-flasher-linux-${{ matrix.arch }}.tar.gz
+          name: m-pad-flasher-linux-${{ matrix.arch }}
+          path: m-pad-flasher-linux-${{ matrix.arch }}.tar.gz
       - name: Packages (.deb, .rpm)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,7 +65,7 @@ jobs:
           ls -l dist
       - uses: actions/upload-artifact@v7
         with:
-          name: m-flasher-linux-${{ matrix.arch }}-packages
+          name: m-pad-flasher-linux-${{ matrix.arch }}-packages
           path: dist/*
 
   packages-test:
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: m-flasher-linux-${{ matrix.arch }}-packages
+          name: m-pad-flasher-linux-${{ matrix.arch }}-packages
           path: dist
       - name: Install and run in ${{ matrix.image }}
         run: docker run --rm -v "$PWD:/w" -w /w '${{ matrix.image }}' linux/package/test-install.sh dist/*.${{ matrix.pkg }}
@@ -117,14 +117,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pkg | Out-Null
-          Copy-Item target/release/m-flasher.exe pkg/M-Flasher.exe
+          Copy-Item target/release/m-pad-flasher.exe pkg/M-Pad-Flasher.exe
           Copy-Item windows/README.txt, LICENSE pkg/
       - name: Check Windows startup and the embedded manifest
         shell: pwsh
         run: |
-          $exe = (Resolve-Path pkg/M-Flasher.exe).Path
+          $exe = (Resolve-Path pkg/M-Pad-Flasher.exe).Path
           $process = Start-Process -FilePath $exe -ArgumentList '--version' -Wait -PassThru -NoNewWindow
-          if ($process.ExitCode -ne 0) { throw "M-Flasher failed to start (exit $($process.ExitCode))" }
+          if ($process.ExitCode -ne 0) { throw "M-Pad-Flasher failed to start (exit $($process.ExitCode))" }
           # Rust can open long paths even when the executable lacks the opt-in.
           $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
@@ -159,15 +159,15 @@ jobs:
         id: unsigned
         uses: actions/upload-artifact@v7
         with:
-          name: M-Flasher-windows-unsigned
-          path: pkg/M-Flasher.exe
+          name: M-Pad-Flasher-windows-unsigned
+          path: pkg/M-Pad-Flasher.exe
       - name: Sign
         if: steps.signing.outputs.policy != ''
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: m-flasher
+          project-slug: m-pad-flasher
           signing-policy-slug: ${{ steps.signing.outputs.policy }}
           github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
           wait-for-completion: true
@@ -178,20 +178,20 @@ jobs:
         if: steps.signing.outputs.policy != ''
         shell: pwsh
         run: |
-          $signature = Get-AuthenticodeSignature signed/M-Flasher.exe
+          $signature = Get-AuthenticodeSignature signed/M-Pad-Flasher.exe
           $signature | Format-List Status, StatusMessage, SignerCertificate
           if (-not $signature.SignerCertificate) { throw 'SignPath returned a program without a signature' }
-          Copy-Item signed/M-Flasher.exe pkg/M-Flasher.exe -Force
+          Copy-Item signed/M-Pad-Flasher.exe pkg/M-Pad-Flasher.exe -Force
       - name: Package
         # a zip: browsers warn about downloading a bare .exe
         shell: pwsh
         run: |
-          Compress-Archive pkg/* M-Flasher-windows.zip
-          Get-Item pkg/M-Flasher.exe, M-Flasher-windows.zip | Format-Table Name, Length
+          Compress-Archive pkg/* M-Pad-Flasher-windows.zip
+          Get-Item pkg/M-Pad-Flasher.exe, M-Pad-Flasher-windows.zip | Format-Table Name, Length
       - uses: actions/upload-artifact@v7
         with:
-          name: M-Flasher-windows
-          path: M-Flasher-windows.zip
+          name: M-Pad-Flasher-windows
+          path: M-Pad-Flasher-windows.zip
 
   macos:
     runs-on: macos-15
@@ -205,11 +205,11 @@ jobs:
           cargo build --release --target aarch64-apple-darwin
           # Intel Macs from High Sierra, as LSMinimumSystemVersion in macos/package.sh
           MACOSX_DEPLOYMENT_TARGET=10.13 cargo build --release --target x86_64-apple-darwin
-          lipo -create -output m-flasher target/aarch64-apple-darwin/release/m-flasher target/x86_64-apple-darwin/release/m-flasher
-          lipo -info m-flasher
-          vtool -arch x86_64 -show-build m-flasher
-          vtool -arch arm64 -show-build m-flasher
-          otool -L m-flasher
+          lipo -create -output m-pad-flasher target/aarch64-apple-darwin/release/m-pad-flasher target/x86_64-apple-darwin/release/m-pad-flasher
+          lipo -info m-pad-flasher
+          vtool -arch x86_64 -show-build m-pad-flasher
+          vtool -arch arm64 -show-build m-pad-flasher
+          otool -L m-pad-flasher
       - uses: actions/setup-python@v7
         with:
           python-version: '3.15'
@@ -260,8 +260,8 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          macos/package.sh m-flasher "$v" dist
-          mv dist/M-Flasher-$v-macos.dmg M-Flasher-macos.dmg
+          macos/package.sh m-pad-flasher "$v" dist
+          mv dist/M-Pad-Flasher-$v-macos.dmg M-Pad-Flasher-macos.dmg
       - name: Remove the keychain and the credentials
         # also after a setup that failed halfway
         if: always()
@@ -271,8 +271,8 @@ jobs:
           rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
       - uses: actions/upload-artifact@v7
         with:
-          name: M-Flasher-macos
-          path: M-Flasher-macos.dmg
+          name: M-Pad-Flasher-macos
+          path: M-Pad-Flasher-macos.dmg
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -287,16 +287,16 @@ jobs:
       - name: Name the files after the version
         run: |
           v=${GITHUB_REF_NAME#v}
-          mv M-Flasher-windows.zip M-Flasher-$v-windows.zip
-          mv m-flasher-linux-x86_64.tar.gz m-flasher-$v-linux-x86_64.tar.gz
-          mv m-flasher-linux-aarch64.tar.gz m-flasher-$v-linux-aarch64.tar.gz
-          mv M-Flasher-macos.dmg M-Flasher-$v-macos.dmg
+          mv M-Pad-Flasher-windows.zip M-Pad-Flasher-$v-windows.zip
+          mv m-pad-flasher-linux-x86_64.tar.gz m-pad-flasher-$v-linux-x86_64.tar.gz
+          mv m-pad-flasher-linux-aarch64.tar.gz m-pad-flasher-$v-linux-aarch64.tar.gz
+          mv M-Pad-Flasher-macos.dmg M-Pad-Flasher-$v-macos.dmg
       - uses: softprops/action-gh-release@v3
         with:
           files: |
-            M-Flasher-*-windows.zip
-            m-flasher-*-linux-x86_64.tar.gz
-            m-flasher-*-linux-aarch64.tar.gz
-            m-flasher_*.deb
-            m-flasher-*.rpm
-            M-Flasher-*-macos.dmg
+            M-Pad-Flasher-*-windows.zip
+            m-pad-flasher-*-linux-x86_64.tar.gz
+            m-pad-flasher-*-linux-aarch64.tar.gz
+            m-pad-flasher_*.deb
+            m-pad-flasher-*.rpm
+            M-Pad-Flasher-*-macos.dmg

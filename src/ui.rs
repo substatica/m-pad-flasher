@@ -2,7 +2,7 @@
 //! a fixed 1536 x 1024 board scaled to the window. All state comes from the
 //! controller; this module only draws it and turns clicks into actions.
 
-use crate::controller::{AlertKind, BootSource, Controller, FileKind, Mark, Mode, Phase, PlanKind, Shared, Stage};
+use crate::controller::{AlertKind, BootSource, Controller, FileKind, Mark, Mode, Phase, PlanKind, Shared, Stage, size_text};
 use crate::formats::AppStatus;
 use crate::sectormap::{Region, region_ranges};
 use eframe::egui::{
@@ -430,7 +430,7 @@ fn prompt(s: &Shared) -> String {
         (None, _) if s.multiple => "CONNECT ONLY ONE UNIT".into(),
         (None, _) if s.midi.is_some() => format!("{} RUNNING · PRESS DOWNLOAD MODE", s.midi.clone().unwrap_or_default().to_uppercase()),
         (None, _) => "HOLD SEQ REC (SMK-37) OR REC (FM-1) WHILE SWITCHING ON".into(),
-        (Some(_), Phase::Working) if s.mode == Mode::Backup => "SAVING FULL BACKUP · 1 MiB".into(),
+        (Some(d), Phase::Working) if s.mode == Mode::Backup => format!("SAVING FULL BACKUP · {}", size_text(d.size)),
         (Some(_), Phase::Working) if s.stage[2] == Stage::Idle => "SAVING A BACKUP FIRST · DO NOT SWITCH OFF".into(),
         (Some(_), Phase::Working) => {
             let total = s.plan.as_ref().map(|p| p.count).unwrap_or(0);
@@ -445,7 +445,7 @@ fn prompt(s: &Shared) -> String {
             Some(p) => match p.kind {
                 PlanKind::Refused => format!("REFUSED · {}", p.title.to_uppercase()),
                 PlanKind::Need => p.title.to_uppercase(),
-                PlanKind::Backup => "SAVE FULL BACKUP · 1 MiB · WRITES NOTHING".into(),
+                PlanKind::Backup => format!("SAVE FULL BACKUP · {} · WRITES NOTHING", size_text(s.map.len() * 0x1000)),
                 PlanKind::Write if p.count == 0 => "NOTHING TO WRITE · ALREADY ON THE UNIT".into(),
                 PlanKind::Write => {
                     let what = match s.mode {
@@ -555,12 +555,12 @@ impl eframe::App for App {
         let origin = board.p(40.0, 116.0);
         let ww = crate::wordmark::draw(&painter, origin.x, origin.y, 72.0 * s, MINT) / s;
         p.text(38.0 + ww + 24.0, 70.0, Align2::LEFT_CENTER, "USB FIRMWARE UTILITY", "tech", 21.0, LAV, 2.4);
-        p.text(38.0 + ww + 24.0, 96.0, Align2::LEFT_CENTER, "FOR THE FM-1 AND SMK-37", "tech", 14.0, hex(0x8f80b6), 3.0);
+        p.text(38.0 + ww + 24.0, 96.0, Align2::LEFT_CENTER, "FM-1 · SMK-37 · SMC-PAD POCKET", "tech", 14.0, hex(0x8f80b6), 3.0);
         p.text(1500.0, 80.0, Align2::RIGHT_CENTER, &format!("v{}", env!("CARGO_PKG_VERSION")), "tech", 14.0, LAV, 1.0);
         let aw = p.text(1420.0, 80.0, Align2::RIGHT_CENTER, "ABOUT", "tech", 17.0, hex(0xa9d8e6), 2.0);
         p.text(1420.0 - aw - 14.0, 80.0, Align2::RIGHT_CENTER, "|", "tech", 17.0, LAVLINE, 0.0);
         let bw = p.text(1420.0 - aw - 34.0, 80.0, Align2::RIGHT_CENTER, "BACKUPS", "tech", 17.0, hex(0xa9d8e6), 2.0);
-        if button("about", "About M-Flasher", board.r(1420.0 - aw, 68.0, aw, 24.0), !modal).clicked() {
+        if button("about", "About M-Pad-Flasher", board.r(1420.0 - aw, 68.0, aw, 24.0), !modal).clicked() {
             self.dialog = Dialog::About;
         }
         if button("backups", "Open backups folder", board.r(1420.0 - aw - 34.0 - bw, 68.0, bw, 24.0), !modal).clicked() {
@@ -586,7 +586,7 @@ impl eframe::App for App {
         let (l1, l2, l3) = match dev {
             Some(d) => (d.model.replace(" (probably)", "").to_uppercase(),
                         if d.certain { "USB CONNECTED · DOWNLOAD MODE".to_string() } else { "MODEL NOT CERTAIN · CHECK BELOW".into() },
-                        "FLASH 1 MiB".to_string()),
+                        format!("FLASH {}", size_text(d.size))),
             None if st.phase == Phase::Connecting => ("READING".into(), "FLASH READ · CHECKING".into(), format!("{}%", (st.pct * 100.0) as u32)),
             None => ("NO UNIT".into(), if st.multiple { "MORE THAN ONE UNIT".into() } else { "WAITING FOR DOWNLOAD MODE".into() }, "USB".into()),
         };
@@ -656,7 +656,7 @@ impl eframe::App for App {
         let rows: [[(&str, String, Color32); 2]; 3] = match dev {
             Some(d) => [
                 [("MODEL", d.model.to_uppercase(), if d.certain { INK } else { WARN }), ("BOOTLOADER", d.bootloader.clone(), INK)],
-                [("FIRMWARE", d.firmware.clone(), INK), ("FLASH CHIP", format!("{} · 1 MiB", d.flash), INK)],
+                [("FIRMWARE", d.firmware.clone(), INK), ("FLASH CHIP", format!("{} · {}", d.flash, size_text(d.size)), INK)],
                 [("FIRMWARE CHECK", d.app.text().into(), if d.app == AppStatus::Ok { MINT } else { BAD }), ("CHIP KEY", d.chip_key.clone(), if d.chip_key_ok { INK } else { WARN })],
             ],
             None => [
@@ -825,7 +825,8 @@ impl eframe::App for App {
                     self.ctl.open_backups();
                 }
                 p.text(56.0, 720.0, Align2::LEFT_CENTER,
-                    "Choose a name and folder for the full flash image (1 MiB) and its matching .json file.",
+                    &format!("Choose a name and folder for the full flash image ({}) and its matching .json file.",
+                             size_text(st.map.len() * 0x1000)),
                     "tech", 15.0, DIM, 0.3);
                 p.text(56.0, 744.0, Align2::LEFT_CENTER, "Nothing is written to the unit.", "tech", 15.0, DIM, 0.3);
             }
@@ -1101,17 +1102,20 @@ impl App {
         let (board, s, painter) = (p.b, p.b.s, p.p);
         let dev = st.device.as_ref();
         p.label(938.0, 148.0, "FLASH MAP", Some(1310.0));
-        p.text(1500.0, 148.0, Align2::RIGHT_CENTER, "1 MiB = 256 × 4 KiB", "tech", 15.0, LAV, 1.0);
+        let n = st.map.len();
+        // 16 sectors to a row: 16 rows for 1 MiB, 8 (taller) for a Pocket's 512 KiB
+        let rows = n.div_ceil(16).max(1);
+        p.text(1500.0, 148.0, Align2::RIGHT_CENTER, &format!("{} = {n} × 4 KiB", size_text(n * 0x1000)), "tech", 15.0, LAV, 1.0);
         let (gx, gy, gw, gh, pad, gap) = (972.0, 198.0, 528.0, 532.0, 4.0, 5.0);
         let cw = (gw - 2.0 * pad - 15.0 * gap) / 16.0;
-        let ch = (gh - 2.0 * pad - 15.0 * gap) / 16.0;
+        let ch = (gh - 2.0 * pad - (rows - 1) as f32 * gap) / rows as f32;
         for c in 0..16 {
             p.text(gx + pad + c as f32 * (cw + gap) + cw / 2.0, 187.0, Align2::CENTER_CENTER, &format!("{c:X}"), "tech", 16.0, INK, 0.0);
         }
         let writing = st.phase == Phase::Working && st.mode != Mode::Backup;
         let dimmed = !st.marks.is_empty();
         let mut hovered = None;
-        for i in 0..256 {
+        for i in 0..n {
             let (row, col) = (i / 16, i % 16);
             if col == 0 {
                 p.text(938.0, gy + pad + row as f32 * (ch + gap) + ch / 2.0, Align2::LEFT_CENTER, &format!("{:02X}", row * 16), "tech", 15.0, INK, 0.0);
@@ -1205,7 +1209,8 @@ impl App {
             x += 29.0 + w + 36.0;
         }
         if marks.is_empty() && dev.is_some() {
-            let t = if st.mode == Mode::Backup { "A BACKUP READS ALL 256 SECTORS" } else { "NOTHING MARKED: CHOOSE A FILE TO SEE WHAT CHANGES" };
+            let all = format!("A BACKUP READS ALL {} SECTORS", st.map.len());
+            let t = if st.mode == Mode::Backup { all.as_str() } else { "NOTHING MARKED: CHOOSE A FILE TO SEE WHAT CHANGES" };
             p.text(938.0, 872.0, Align2::LEFT_CENTER, t, "tech", 14.0, DIM, 1.2);
         }
         if let (Some(i), Some(_)) = (hovered, dev) {
@@ -1231,7 +1236,7 @@ impl App {
                 .collect::<Vec<_>>()
                 .join("; ");
             let change = match (st.phase, st.marks.len()) {
-                (_, 0) if st.mode == Mode::Backup => "A backup reads all 256 sectors".to_string(),
+                (_, 0) if st.mode == Mode::Backup => format!("A backup reads all {} sectors", st.map.len()),
                 (_, 0) => "No sectors are marked to change".to_string(),
                 (Phase::Done, count) => format!("{count} sectors were written and verified"),
                 (Phase::Working, count) => format!("Writing or verifying {count} sectors"),
@@ -1241,7 +1246,7 @@ impl App {
                 ui,
                 board.r(938.0, 158.0, 562.0, 748.0),
                 "flash-map-summary",
-                format!("Flash map, 256 sectors of 4 KiB. {regions}. {change}."),
+                format!("Flash map, {} sectors of 4 KiB. {regions}. {change}.", st.map.len()),
             );
         }
     }
@@ -1334,9 +1339,13 @@ impl App {
                     ("REVIEW", b, vec![("CANCEL", 0), ("WRITE", 2)])
                 }
                 Dialog::About => ("ABOUT", vec![
-                    (format!("M-Flasher {}: back up, restore and reinstall the firmware of the M-VAVE FM-1 and SMK-37 \
-                              Pro / Elite through the chip's USB download mode, and install m-bootloader.",
+                    (format!("M-Pad-Flasher {}: back up, restore and reinstall the firmware of the M-VAVE FM-1 and SMK-37 \
+                              Pro / Elite through the chip's USB download mode, and install m-bootloader; back up and \
+                              restore the M-VAVE SMC-PAD Pocket and Donner Starrypad Mini.",
                              env!("CARGO_PKG_VERSION")), INK),
+                    (String::new(), INK),
+                    ("A fork of M-Flasher by Julius Vitkauskas (MIT), with SMC-PAD Pocket support by substatica. \
+                      Pocket loader: open-smc-pad-pocket's flash driver (MIT).".into(), INK),
                     (String::new(), INK),
                     ("Bootloader and flash loader: m-bootloader (MIT). Protocol after jl-uboot-tool by \
                       kagaimiq (MIT). Fonts: Saira, Barlow Condensed, Share Tech Mono, IBM Plex Mono, VT323 \
@@ -1344,9 +1353,8 @@ impl App {
                     (String::new(), INK),
                     ("Unofficial: not affiliated with M-VAVE or JieLi.".into(), DIM),
                     (String::new(), INK),
-                    ("M-Flasher is free. The macOS app is signed and notarized through Apple's developer program, \
-                      which costs money every year: donations pay for it first. The Windows app isn't signed yet, \
-                      which is why Windows asks before it first starts.".into(), INK),
+                    ("M-Pad-Flasher is free. Its builds aren't signed, which is why Windows and macOS ask before it \
+                      first starts. KO-FI supports Julius Vitkauskas, M-Flasher's author.".into(), INK),
                 ], vec![("KO-FI", 8), ("CLOSE", 0)]),
                 Dialog::Model => {
                     let mut b = vec![
@@ -1366,13 +1374,13 @@ impl App {
                     choices = st.other_midi.iter().take(8).cloned().collect();
                     let more = st.other_midi.len() - choices.len();
                     let mut b = vec![
-                        ("M-Flasher doesn't recognise a unit by these names. Choose the unit's port and M-Flasher sends it \
+                        ("M-Pad-Flasher doesn't recognise a unit by these names. Choose the unit's port and M-Pad-Flasher sends it \
                           the download-mode message, as DOWNLOAD MODE does: a firmware that knows it restarts into \
                           download mode. Other devices are expected to ignore it.".into(), INK),
                         ("Nothing is written. If no unit shows up in download mode within 20 s, use its keys instead.".into(), DIM),
                     ];
                     if more > 0 {
-                        b.push((format!("{more} more ports: `m-flasher find` lists them all."), DIM));
+                        b.push((format!("{more} more ports: `m-pad-flasher find` lists them all."), DIM));
                     }
                     ("WHICH MIDI PORT IS THE UNIT?", b, vec![("CANCEL", 0), ("SEND MESSAGE", 9)])
                 }
@@ -1603,7 +1611,7 @@ fn wrap(text: &str, fits: &dyn Fn(&str) -> bool) -> Vec<String> {
 const ICON: &[u8] = if cfg!(target_os = "macos") {
     include_bytes!("../assets/icon-256.png")
 } else {
-    include_bytes!("../linux/m-flasher.png")
+    include_bytes!("../linux/m-pad-flasher.png")
 };
 
 #[cfg(any(windows, test))]
@@ -1614,16 +1622,16 @@ pub fn run() -> Result<(), String> {
     return graphics::run();
 
     #[cfg(not(windows))]
-    eframe::run_native("M-Flasher", window_options(), Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("M-Pad-Flasher", window_options(), Box::new(|cc| Ok(Box::new(App::new(cc)))))
         .map_err(|error| error.to_string())
 }
 
 fn window_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("M-Flasher")
+            .with_title("M-Pad-Flasher")
             // Linux: matches the installed launcher, for the dock's icon
-            .with_app_id("io.github.jvitkauskas.m-flasher")
+            .with_app_id("io.github.substatica.m-pad-flasher")
             .with_inner_size(vec2(1280.0, 853.0))
             .with_min_inner_size(vec2(900.0, 600.0))
             // ours (macos/icon.svg), not egui's: the Dock and taskbars show it
@@ -2101,7 +2109,7 @@ mod accessibility_tests {
                 Rect::from_min_size(pos2(10.0, 10.0), vec2(120.0, 30.0)),
                 "about",
                 Role::Button,
-                "About M-Flasher",
+                "About M-Pad-Flasher",
                 ControlState { enabled: true, exposed: true },
                 None,
             );
@@ -2215,7 +2223,7 @@ mod accessibility_tests {
         assert!(ordered[0].1.0 < ordered[1].1.0);
 
         assert!(should_focus_dialog(false, None, "ERROR. Device disconnected"));
-        assert!(!should_focus_dialog(true, None, "ABOUT. M-Flasher"));
+        assert!(!should_focus_dialog(true, None, "ABOUT. M-Pad-Flasher"));
         assert!(!should_focus_dialog(false, Some("REVIEW. Firmware"), "REVIEW. Firmware"));
         assert!(should_focus_dialog(false, Some("ERROR. First"), "ERROR. Second"));
     }

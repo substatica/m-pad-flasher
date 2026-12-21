@@ -1,4 +1,4 @@
-//! JieLi UBOOT1.00 (mask ROM USB download mode) and M-Flasher's flash loader.
+//! JieLi UBOOT1.00 (mask ROM USB download mode) and M-Pad-Flasher's flash loader.
 //!
 //! The ROM accepts memory writes and a jump. The tool writes the loader into
 //! RAM and starts it; the loader then answers the flash commands, plus an
@@ -7,14 +7,31 @@
 //! (https://github.com/jvitkauskas/m-bootloader, MIT).
 //! Commands are 16-byte CDBs: a 16-bit opcode, big-endian arguments, padded
 //! with 0xFF. Protocol after jl-uboot-tool (MIT, (c) 2023 Andrey Grigoryev).
+//!
+//! The BR25 of the SMC-PAD Pocket and Starrypad Mini has the same ROM commands;
+//! its loader (data/pocket-loader-a/b.bin, from Pocket Pad FM-1's loader/, MIT)
+//! answers the same flash commands as ours, identifies itself as "PPFL", has
+//! no display and no unique ID, and restarts the unit with RESTART_POCKET.
 
+use crate::chip::Chip;
 use crate::formats::{crc16, crc16_update};
-use crate::scsi::{Data, PRODUCT, Scsi, ScsiError, VENDOR};
+use crate::scsi::{Data, Scsi, ScsiError};
 
 /// Ours, plain (scrambled for the ROM when uploaded), built for two addresses:
 /// a new one never overwrites one that is running.
 const OWN_A: (u32, &[u8]) = (0x01C2_0000, include_bytes!("../data/mflr-loader-a.bin"));
 const OWN_B: (u32, &[u8]) = (0x01C2_8000, include_bytes!("../data/mflr-loader-b.bin"));
+/// The Pocket's, for the BR25's RAM (clear of its ROM's and of what Pocket Pad
+/// FM-1 leaves running there).
+const POCKET_A: (u32, &[u8]) = (0x0002_0000, include_bytes!("../data/pocket-loader-a.bin"));
+const POCKET_B: (u32, &[u8]) = (0x0002_4000, include_bytes!("../data/pocket-loader-b.bin"));
+/// The Pocket loader's restart: it answers, clears the ROM's download-mode
+/// flag and resets the chip, which then starts its firmware.
+const RESTART_POCKET: u16 = 0xFC4F;
+/// The BR25's chip key cannot be read in download mode (its register is
+/// write-only). Every Pocket and Starrypad Mini seen has this one, as every
+/// FM-1 and SMK-37 has; the firmware's checksums confirm it (Analysis).
+pub const BR25_CHIP_KEY: u16 = 0x980F;
 const IDENTIFY: u16 = 0xFC40;
 const CRC32: u16 = 0xFC41;
 const UNIQUE_ID: u16 = 0xFC42;
@@ -127,6 +144,12 @@ pub trait Flash: Send {
     fn loader(&self) -> String {
         "unknown".into()
     }
+    fn chip(&self) -> Chip {
+        Chip::Ac791n
+    }
+    fn flash_size(&self) -> usize {
+        self.chip().flash_size()
+    }
     /// CRC32 (IEEE) of n bytes at addr, computed on the chip.
     fn crc32(&mut self, _addr: usize, _n: usize) -> Result<Option<u32>, ScsiError> {
         Ok(None)
@@ -154,6 +177,7 @@ pub trait Flash: Send {
 pub struct Connection<S: Scsi> {
     path: String,
     dev: S,
+    chip: Chip,
     chip_key: u16,
     flash_id: u32,
     io: usize,
@@ -185,10 +209,11 @@ impl<S: Scsi> Connection<S> {
                 r => break r?,
             }
         };
-        if vendor != VENDOR || product != PRODUCT {
-            return Err(ScsiError::Failed(format!("{path} is \"{vendor} {product}\", not a {VENDOR} {PRODUCT} download-mode device")));
-        }
-        Ok(Connection { path: path.into(), dev, chip_key: 0, flash_id: 0, io: 512, read_io: 4096,
+        let Some(chip) = Chip::from_inquiry(&vendor, &product) else {
+            return Err(ScsiError::Failed(format!("{path} is \"{vendor} {product}\", not a {} download-mode device",
+                                                 crate::chip::known_text())));
+        };
+        Ok(Connection { path: path.into(), dev, chip, chip_key: 0, flash_id: 0, io: 512, read_io: 4096,
                         retried, last_retry, own: String::new(), mhz: 0 })
     }
 
@@ -210,7 +235,7 @@ impl<S: Scsi> Connection<S> {
         }
         let bundled = c.bundled_version();
         if let Some((v, _)) = ours_running.as_ref().filter(|(v, _)| *v == bundled) {
-            log(format!("M-Flasher loader {v} already running"));
+            log(format!("M-Pad-Flasher loader {v} already running"));
             c.own = v.clone();
         } else {
             c.start_own(ours_running.map(|(_, at)| at), &bundled, log)?;
@@ -231,14 +256,40 @@ impl<S: Scsi> Connection<S> {
         }
         c.read_io = 16384;
         c.mhz = c.call(IDENTIFY, &[]).map(|r| r[13]).unwrap_or(0);
-        let r = c.call(READ_KEY, &0xAC6900u32.to_be_bytes())?;
-        c.chip_key = u16::from_le_bytes(crc_cipher(&[r[5], r[4]], 0xFFFF_FFFF).try_into().unwrap());
+        c.chip_key = match c.chip {
+            Chip::Ac791n => {
+                let r = c.call(READ_KEY, &0xAC6900u32.to_be_bytes())?;
+                u16::from_le_bytes(crc_cipher(&[r[5], r[4]], 0xFFFF_FFFF).try_into().unwrap())
+            }
+            Chip::Br25 => BR25_CHIP_KEY,
+        };
         let r = c.call(ONLINE_DEVICE, &[])?;
         c.flash_id = u32::from_le_bytes([r[2], r[3], r[4], r[5]]);
         if let Ok(r) = c.call(USB_BUFFER_SIZE, &[]) {
             c.io = (u32::from_be_bytes([r[0], r[1], r[2], r[3]]) as usize).clamp(256, 4096);
         }
         Ok(c)
+    }
+
+    /// The chip in download mode.
+    pub fn chip(&self) -> Chip {
+        self.chip
+    }
+
+    /// This chip's loader, in its two slots.
+    fn slots(&self) -> [(u32, &'static [u8]); 2] {
+        match self.chip {
+            Chip::Ac791n => [OWN_A, OWN_B],
+            Chip::Br25 => [POCKET_A, POCKET_B],
+        }
+    }
+
+    /// What this chip's loader answers IDENTIFY with.
+    fn magic(&self) -> &'static [u8; 4] {
+        match self.chip {
+            Chip::Ac791n => b"MFLR",
+            Chip::Br25 => b"PPFL",
+        }
     }
 
     /// The transport (the tests look at what was sent).
@@ -250,7 +301,7 @@ impl<S: Scsi> Connection<S> {
     /// Our loader's (version, address), if it is the one answering.
     fn identify(&mut self) -> Option<(String, u32)> {
         let r = self.probe(IDENTIFY).ok()?;
-        (&r[..4] == b"MFLR").then(|| {
+        (&r[..4] == self.magic()).then(|| {
             (String::from_utf8_lossy(&r[4..7]).trim_end_matches('\0').to_string(),
              u32::from_be_bytes([r[8], r[9], r[10], r[11]]))
         })
@@ -259,12 +310,13 @@ impl<S: Scsi> Connection<S> {
     /// Uploads and starts our loader, at the address the running one (if any)
     /// does not use.
     fn start_own(&mut self, running: Option<u32>, bundled: &str, log: &mut dyn FnMut(String)) -> Result<(), ScsiError> {
+        let [a, b] = self.slots();
         let (addr, image) = match running {
-            None => OWN_A,
-            Some(at) if at == OWN_B.0 => OWN_A,
-            Some(_) => OWN_B,           // at A, or an older build that does not say where
+            None => a,
+            Some(at) if at == b.0 => a,
+            Some(_) => b,               // at A, or an older build that does not say where
         };
-        log(format!("Starting the M-Flasher loader {bundled}"));
+        log(format!("Starting the M-Pad-Flasher loader {bundled}"));
         let scrambled: Vec<Vec<u8>> = image.chunks(512).map(|b| crc_cipher(b, 0xFFFF_FFFF)).collect();
         self.upload(addr, &scrambled)?;
         self.jump_to_loader(addr)?;
@@ -274,7 +326,7 @@ impl<S: Scsi> Connection<S> {
                 Ok(())
             }
             None => Err(ScsiError::Failed(
-                "the M-Flasher loader did not start: switch the unit off and on in download mode, then connect again".into())),
+                "the M-Pad-Flasher loader did not start: switch the unit off and on in download mode, then connect again".into())),
         }
     }
 
@@ -293,8 +345,8 @@ impl<S: Scsi> Connection<S> {
 
     /// The version of the loader bundled in this build.
     fn bundled_version(&self) -> String {
-        let img = OWN_A.1;
-        let at = img.windows(4).position(|w| w == b"MFLR").unwrap_or(0);
+        let img = self.slots()[0].1;
+        let at = img.windows(4).position(|w| w == self.magic()).unwrap_or(0);
         String::from_utf8_lossy(&img[at + 4..at + 7]).to_string()
     }
 
@@ -413,6 +465,10 @@ impl<S: Scsi> Connection<S> {
     /// the ROM takes USB down before the answer, so only the upload's errors are
     /// errors, and the jump is not sent again.
     pub fn run_ram(&mut self, addr: u32, image: &[u8]) -> Result<bool, ScsiError> {
+        if self.chip != Chip::Ac791n {
+            return Err(ScsiError::Failed(format!("run-ram is for the AC791N (FM-1, SMK-37); this unit is a {}",
+                                                 self.chip.name())));
+        }
         check_ram_range(addr, image.len()).map_err(ScsiError::Failed)?;
         // A running loader of ours is answering the commands (including the
         // ROM's own, which it passes on): overwriting it would hang the unit.
@@ -420,7 +476,7 @@ impl<S: Scsi> Connection<S> {
             let end = addr + image.len() as u32;
             if addr < at + SLOT_SIZE && at < end {
                 return Err(ScsiError::Failed(format!(
-                    "the M-Flasher loader {v} is running at 0x{at:08X}..0x{:08X}, where this would write: \
+                    "the M-Pad-Flasher loader {v} is running at 0x{at:08X}..0x{:08X}, where this would write: \
                      use an address outside it, or switch the unit off and on in download mode",
                     at + SLOT_SIZE)));
             }
@@ -445,6 +501,9 @@ impl<S: Scsi> Connection<S> {
     /// the jump's answer may be lost: only the upload's errors are errors.
     /// Returns the address used.
     pub fn restart(&mut self) -> Result<u32, ScsiError> {
+        if self.chip == Chip::Br25 {
+            return self.restart_pocket();
+        }
         let addr = match self.identify() {
             Some((_, at)) if at == OWN_B.0 => OWN_A.0,
             _ => OWN_B.0,
@@ -456,6 +515,23 @@ impl<S: Scsi> Connection<S> {
         let mut resp = [0u8; 16];
         let _ = self.dev.execute(&cdb(JUMP, &args), Data::In(&mut resp));
         Ok(addr)
+    }
+
+    /// The Pocket's restart: its loader does it (starting one first if none of
+    /// ours runs). The chip resets as it answers, so the answer may be lost.
+    /// Returns the loader's address.
+    fn restart_pocket(&mut self) -> Result<u32, ScsiError> {
+        let at = match self.identify() {
+            Some((_, at)) => at,
+            None => {
+                let bundled = self.bundled_version();
+                self.start_own(None, &bundled, &mut |_| {})?;
+                self.identify().map(|(_, at)| at).unwrap_or(POCKET_A.0)
+            }
+        };
+        let mut resp = [0u8; 16];
+        let _ = self.dev.execute(&cdb(RESTART_POCKET, &[]), Data::In(&mut resp));
+        Ok(at)
     }
 
     /// `run-ram`: sends the program a command and returns its 16-byte answer
@@ -506,10 +582,18 @@ impl<S: Scsi> Connection<S> {
 
 impl<S: Scsi> Flash for Connection<S> {
     fn loader(&self) -> String {
+        let name = match self.chip {
+            Chip::Ac791n => "M-Pad-Flasher",
+            Chip::Br25 => "M-Pad-Flasher Pocket loader",
+        };
         match self.mhz {
-            0 => format!("M-Flasher {}", self.own),
-            mhz => format!("M-Flasher {}, CPU at {mhz} MHz", self.own),
+            0 => format!("{name} {}", self.own),
+            mhz => format!("{name} {}, CPU at {mhz} MHz", self.own),
         }
+    }
+
+    fn chip(&self) -> Chip {
+        self.chip
     }
 
     fn crc32(&mut self, addr: usize, n: usize) -> Result<Option<u32>, ScsiError> {

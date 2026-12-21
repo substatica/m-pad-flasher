@@ -105,6 +105,13 @@ pub struct DeviceView {
     pub chip_key: String,
     pub chip_key_ok: bool,
     pub evidence: Vec<String>,
+    /// Bytes of flash: 1 MiB (AC791N) or 512 KiB (the Pocket's BR25).
+    pub size: usize,
+}
+
+/// "1 MiB", "512 KiB".
+pub fn size_text(bytes: usize) -> String {
+    if bytes >= 0x100000 && bytes % 0x100000 == 0 { format!("{} MiB", bytes >> 20) } else { format!("{} KiB", bytes >> 10) }
 }
 
 #[derive(Clone, Debug)]
@@ -190,7 +197,7 @@ pub struct Controller {
     shared: Arc<Mutex<Shared>>,
     unit: Arc<Mutex<Option<Unit>>>,
     plan: Arc<Mutex<Option<Plan>>>,
-    /// The unit M-Flasher had no rights to open (the system's dialog for
+    /// The unit M-Pad-Flasher had no rights to open (the system's dialog for
     /// administrator rights cancelled, Linux's udev rule missing), or on
     /// Windows could not open at all: not tried, nor asked about, again every
     /// scan, only once it is reconnected.
@@ -231,7 +238,7 @@ impl Controller {
     pub fn new(ctx: egui::Context) -> Controller {
         let c = Self::idle(ctx);
         let open_version = c.snapshot().open_version;
-        c.log(format!("M-Flasher {} started · m-bootloader {open_version} bundled", env!("CARGO_PKG_VERSION")));
+        c.log(format!("M-Pad-Flasher {} started · m-bootloader {open_version} bundled", env!("CARGO_PKG_VERSION")));
         c.refresh_backups();
         let scanner = c.clone();
         std::thread::spawn(move || scanner.scan_loop());
@@ -448,7 +455,7 @@ impl Controller {
 
     /// Send the soft key to a MIDI port the user chose as the unit's (its
     /// name isn't recognised). Only the unit showing up in download mode says
-    /// that it was one: the port is then taken for a unit until M-Flasher closes.
+    /// that it was one: the port is then taken for a unit until M-Pad-Flasher closes.
     pub fn enter_download_mode_by(&self, port: String) {
         self.work("switching to download mode", move |c| {
             let unit = crate::midi::port_named(&port, true).map_err(Error::Refused)?;
@@ -571,8 +578,8 @@ impl Controller {
         c.log(format!("Loader: {}{}", unit.dev.loader(),
             unit.unit_id.as_ref().map(|u| format!(" · unit ID {u}")).unwrap_or_default()));
         let (n, last) = unit.dev.retries();
-        if n > 0 {
-            c.log(format!("{n} USB transfers had to be sent again (last: {last}): check the cable and port"));
+        if let Some(note) = crate::ops::retry_note(unit.dev.chip(), n, &last, false) {
+            c.log(note);
         }
         if !view.certain {
             c.log("The model is not certain: check it under DEVICE INFO before writing".into());
@@ -623,23 +630,22 @@ impl Controller {
         let result = match mode {
             Mode::Backup => {
                 *self.plan.lock().unwrap() = None;
+                let size = unit.flash.len();
                 self.with(|s| {
                     s.marks.clear();
                     s.plan = Some(PlanView { kind: PlanKind::Backup, title: "Save a full backup".into(), count: 0,
-                        ranges: "0x00000-0xFFFFF".into(), short: String::new(),
-                        notes: vec!["Choose a name and folder for all 256 sectors (1 MiB). Nothing is written to the unit.".into()],
+                        ranges: format!("0x00000-0x{:05X}", size - 1), short: String::new(),
+                        notes: vec![format!("Choose a name and folder for all {} sectors ({}). Nothing is written to the unit.",
+                                            size / 0x1000, size_text(size))],
                         warnings: vec![], ready: true });
                 });
                 return;
             }
-            Mode::Restore => match read("restore") {
+            Mode::Restore => match files.get("restore") {
                 None => return need(self, "Choose a backup file"),
-                Some(d) => {
-                    let id = files.get("restore").and_then(|p| crate::ops::backup_unit_id(p));
-                    d.and_then(|d| {
-                        crate::ops::check_backup_file(&files["restore"], &d)?;
-                        unit.plan_restore(&d, id.as_deref(), keep_boot)
-                    })
+                Some(p) => {
+                    let id = crate::ops::backup_unit_id(p);
+                    crate::ops::read_backup(p).and_then(|d| unit.plan_restore(&d, id.as_deref(), keep_boot))
                 }
             },
             Mode::Firmware => match read("firmware") {
@@ -796,7 +802,7 @@ impl Controller {
             let dir = picker_directory(kind, previous, backup_dir, home);
             let d = if let Some(dir) = dir { dialog.set_directory(dir) } else { dialog };
             let d = match kind {
-                FileKind::Restore => d.set_title("Choose a backup").add_filter("Flash backups", &["bin"]),
+                FileKind::Restore => d.set_title("Choose a backup").add_filter("Flash backups", &["bin", "zip"]),
                 FileKind::Firmware => d.set_title("Choose a firmware package").add_filter("Firmware packages", &["fwsc"]),
                 FileKind::Stock => d.set_title("Choose an official package (its stock bootloader is used)").add_filter("Firmware packages", &["fwsc"]),
                 FileKind::BootFile => d.set_title("Choose a bootloader file").add_filter("Bootloaders", &["boot"]),
@@ -1018,11 +1024,9 @@ impl Controller {
 
     /// Log how many USB transfers were sent again (they hint at a poor cable or port).
     fn log_retries(&self) {
-        let r = self.unit.lock().unwrap().as_ref().map(|u| u.dev.retries());
-        if let Some((n, last)) = r {
-            if n > 0 {
-                self.log(format!("{n} USB transfers had to be sent again so far (last: {last}): check the cable and port"));
-            }
+        let r = self.unit.lock().unwrap().as_ref().map(|u| (u.dev.chip(), u.dev.retries()));
+        if let Some(note) = r.and_then(|(chip, (n, last))| crate::ops::retry_note(chip, n, &last, true)) {
+            self.log(note);
         }
     }
 
@@ -1121,8 +1125,9 @@ fn device_view(u: &Unit) -> DeviceView {
         },
         flash: flash_text(u.dev.flash_id()),
         chip_key: format!("0x{:04X}", u.dev.chip_key()),
-        chip_key_ok: u.dev.chip_key() == CHIP_KEY,
+        chip_key_ok: u.dev.chip() != crate::chip::Chip::Ac791n || u.dev.chip_key() == CHIP_KEY,
         evidence: a.evidence.iter().map(|e| e.2.clone()).collect(),
+        size: u.flash.len(),
     }
 }
 
@@ -1155,8 +1160,8 @@ fn recent_backups(dir: &Path, saved: Option<PathBuf>, n: usize) -> Vec<BackupInf
 
 /// The picker's claim, given back if its thread ends without giving it back
 /// itself (a panic in the file dialog): the window's controls would otherwise
-/// stay disabled until M-Flasher is restarted. (Only where panics unwind:
-/// release builds abort on a panic, so there a failing file dialog ends M-Flasher.)
+/// stay disabled until M-Pad-Flasher is restarted. (Only where panics unwind:
+/// release builds abort on a panic, so there a failing file dialog ends M-Pad-Flasher.)
 struct PickerClaim(Option<Controller>);
 
 impl Drop for PickerClaim {
@@ -1175,7 +1180,7 @@ mod picker_tests {
 
     #[test]
     fn missing_previous_restore_folder_falls_back_to_backups() {
-        let root = std::env::temp_dir().join(format!("m-flasher-picker-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("m-pad-flasher-picker-{}", std::process::id()));
         let backups = root.join("backups");
         let downloads = root.join("Downloads");
         std::fs::create_dir_all(&backups).unwrap();
@@ -1261,7 +1266,7 @@ mod picker_tests {
 
     #[test]
     fn recent_backups_include_the_selected_file_only_from_another_folder() {
-        let root = std::env::temp_dir().join(format!("m-flasher-recent-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("m-pad-flasher-recent-{}", std::process::id()));
         let default = root.join("backups");
         std::fs::create_dir_all(&default).unwrap();
         let saved = root.join("custom.BIN");

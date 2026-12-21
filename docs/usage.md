@@ -1,9 +1,9 @@
-# Using M-Flasher
+# Using M-Pad-Flasher
 
 ## Installing
 
-**Windows** (10 or 11). Extract `M-Flasher-…-windows.zip` and run
-`M-Flasher.exe`. When it finds the unit in download mode, Windows asks to let
+**Windows** (10 or 11). Extract `M-Pad-Flasher-…-windows.zip` and run
+`M-Pad-Flasher.exe`. When it finds the unit in download mode, Windows asks to let
 it make changes: it needs administrator rights to talk to the unit, and only
 for that, in a helper of its own. Cancelled, it asks again once the unit is
 reconnected. The app is not signed, so the first time Windows may say it
@@ -15,7 +15,7 @@ model). Each release is reported to Microsoft as a false alarm, which
 usually clears it within a few days: then update Defender and download it
 again. If you can't wait and the zip came from this repository's releases,
 open **Windows Security → Virus & threat protection → Protection history**
-and pick the M-Flasher entry:
+and pick the M-Pad-Flasher entry:
 
 - **Threat quarantined**: **Actions → Restore**. Defender finds it again: in
   the new **Threat found - action needed** entry choose **Allow on device**.
@@ -24,13 +24,13 @@ and pick the M-Flasher entry:
 Please open an issue with the threat's name.
 
 **macOS** (Apple silicon: 11 or newer; Intel: 10.13 High Sierra or newer). Open
-`M-Flasher-…-macos.dmg` and drag M-Flasher to Applications. The first time
+`M-Pad-Flasher-…-macos.dmg` and drag M-Pad-Flasher to Applications. The first time
 macOS asks whether to open an app downloaded from the Internet: **Open**. When
 the app finds the unit:
 
 - it asks for your password in the system's dialog: only an administrator may
   take a USB device from macOS's disk driver;
-- macOS asks once whether M-Flasher may access files on a removable volume
+- macOS asks once whether M-Pad-Flasher may access files on a removable volume
   (that is the unit): choose **Allow**.
 
 Start the app soon after connecting the unit: left with macOS's disk driver,
@@ -41,23 +41,23 @@ everything: the program, the udev rule that lets you reach the unit without
 root, the SCSI generic driver, and a launcher in the app menu.
 
 - Debian 12+, Ubuntu 22.04+, Linux Mint, Raspberry Pi OS (64-bit):
-  `sudo apt install ./m-flasher_…_amd64.deb` (`_arm64.deb` for ARM64)
+  `sudo apt install ./m-pad-flasher_…_amd64.deb` (`_arm64.deb` for ARM64)
 - Fedora, RHEL / AlmaLinux / Rocky 10, openSUSE Tumbleweed and Leap 16:
-  `sudo dnf install ./m-flasher-….x86_64.rpm`, or `sudo zypper install
-  ./m-flasher-….x86_64.rpm` (`.aarch64.rpm` for ARM64)
+  `sudo dnf install ./m-pad-flasher-….x86_64.rpm`, or `sudo zypper install
+  ./m-pad-flasher-….x86_64.rpm` (`.aarch64.rpm` for ARM64)
 
 Connect the unit after installing (again, if it was connected), and start
-M-Flasher from the app menu, or `m-flasher` in a terminal, as yourself: under
+M-Pad-Flasher from the app menu, or `m-pad-flasher` in a terminal, as yourself: under
 sudo the window cannot reach the desktop. The packages do not update
 themselves: install the new one from each release.
 
-On other distributions, use `m-flasher-…-linux-x86_64.tar.gz` (or
+On other distributions, use `m-pad-flasher-…-linux-x86_64.tar.gz` (or
 `-aarch64`; `uname -m` tells which) and follow its `README.txt`: install the
-udev rule once, connect the unit, and run `./m-flasher`. M-Flasher talks to
+udev rule once, connect the unit, and run `./m-pad-flasher`. M-Pad-Flasher talks to
 the unit through the SCSI generic driver: run `sudo modprobe sg` if there is
-no `/dev/sg*`, and `echo sg | sudo tee /etc/modules-load.d/m-flasher.conf` to
-load it at every start (the packages do this themselves). M-Flasher says so when
-a unit is in download mode without it. `m-flasher.png` is the icon, for a
+no `/dev/sg*`, and `echo sg | sudo tee /etc/modules-load.d/m-pad-flasher.conf` to
+load it at every start (the packages do this themselves). M-Pad-Flasher says so when
+a unit is in download mode without it. `m-pad-flasher.png` is the icon, for a
 launcher of your own.
 
 ## Download mode
@@ -65,16 +65,16 @@ launcher of your own.
 The unit's chip has a USB download mode built into its ROM, which works even
 when the firmware does not. To enter it:
 
-- with the unit running normally and connected: M-Flasher finds it on USB
+- with the unit running normally and connected: M-Pad-Flasher finds it on USB
   MIDI and offers **DOWNLOAD MODE**, which restarts it into download mode
-  with a MIDI message (`m-flasher download-mode` on the command line). This
+  with a MIDI message (`m-pad-flasher download-mode` on the command line). This
   works with M-VAVE's own firmware (FM-1 015, SMK-37 Pro and Elite 016) and
   Felucca, whichever bootloader the unit has. Firmwares built on them often
-  know the message too, but name their MIDI port differently, so M-Flasher
+  know the message too, but name their MIDI port differently, so M-Pad-Flasher
   doesn't recognise them: under HOW TO CONNECT, **CHOOSE ITS MIDI PORT**
   lists the other MIDI ports, and the one you choose is sent the message
-  (`m-flasher download-mode --port NAME`; `m-flasher find` lists the ports).
-  Only the unit showing up in download mode confirms it; until M-Flasher
+  (`m-pad-flasher download-mode --port NAME`; `m-pad-flasher find` lists the ports).
+  Only the unit showing up in download mode confirms it; until M-Pad-Flasher
   closes, that port then counts as a unit;
 - with m-bootloader: hold **REC** (SMK-37: **SEQ REC**) while switching the
   unit on;
@@ -83,17 +83,17 @@ when the firmware does not. To enter it:
 
 Connect it directly with a USB **data** cable, not through a hub. In download
 mode the unit's screen stays as it was, and nothing appears in Explorer or
-Finder: the system sees an empty disk ("WL82 UBOOT1.00"). M-Flasher finds it
+Finder: the system sees an empty disk ("WL82 UBOOT1.00"). M-Pad-Flasher finds it
 by itself, reads the whole flash and shows the model, the firmware and the
 bootloader; the unit's own screen then shows what is going on.
 
 The firmware label comes from names and versions in the installed application.
 Some forks keep the original project's screen messages, so the name can still
-refer to that project. When the name is unclear, M-Flasher shows the full
+refer to that project. When the name is unclear, M-Pad-Flasher shows the full
 product code (for example `FM-1_7654321`) or `unknown` if it can't find one.
 `(stock)` means the product code and settings location match a known factory
 release. A modified build can keep both. The label does not determine which
-hardware M-Flasher detects or which flash areas it can write.
+hardware M-Pad-Flasher detects or which flash areas it can write.
 
 A unit with the stock bootloader and a working stock firmware cannot be put
 in download mode from its keys: use **DOWNLOAD MODE**. If the firmware does
@@ -101,15 +101,49 @@ not start, the USB_KEY dongle (a Raspberry Pi Pico) still reaches download
 mode.
 
 When you are done, unplug the unit and switch it off and on again, or run
-`m-flasher restart`: it resets the unit from download mode, without touching
+`m-pad-flasher restart`: it resets the unit from download mode, without touching
 the flash, and waits for the firmware to show up on USB MIDI (the SMK-37's
 stock firmware takes about half a minute).
+
+## SMC-PAD Pocket and Starrypad Mini
+
+The M-VAVE SMC-PAD Pocket and the Donner Starrypad Mini are one board under
+two names, with a JieLi BR25 and 512 KiB of flash. M-Pad-Flasher backs up and
+restores their whole flash; it installs no firmware or bootloader on them.
+
+- **Download mode** needs [Pocket Pad FM-1](https://github.com/substatica/pocket-pad-fm1)
+  on the pad (a build with download mode): M-Pad-Flasher finds it on USB MIDI
+  as "Pocket Pad FM-1" and **DOWNLOAD MODE** switches it over, in a few
+  seconds. The system then sees an empty disk ("BR25 UBOOT1.00"). The pad
+  stays in download mode for two minutes, then starts its firmware again;
+  `m-pad-flasher restart` (or **RESTART**) starts it sooner. The factory
+  firmware has no USB connection to the computer: install Pocket Pad FM-1
+  from its [install page](https://substatica.github.io/pocket-pad-fm1/) first,
+  and save the backup it offers.
+- **The loader:** M-Pad-Flasher starts its own flash loader in the chip's RAM
+  (`data/pocket-loader-a.bin`, built from pocket-pad-fm1's `loader/`). The
+  chip key can't be read on the BR25: M-Pad-Flasher uses 0x980F, and the info
+  says whether the installed firmware decrypts with it.
+- **Restore:** a backup of this very pad (the same calibration, at 0x7E000) is
+  written back whole, the factory firmware and its first sector included.
+  Restoring another pad's backup leaves this pad's own data, 0x75000 up
+  (Bluetooth, calibration, key_mac), as it is.
+- **The flash map** has 128 sectors (8 rows of 16).
+- **Retries:** in download mode a few USB transfers fail now and then and are
+  sent again, whatever the cable; the log says how many. Everything read and
+  written is checked by the chip's CRC32 anyway.
+
+To go back to the factory firmware: connect the pad running Pocket Pad FM-1,
+**DOWNLOAD MODE**, then **RESTORE** the backup saved when Pocket Pad FM-1 was
+installed: choose the `.zip` the install page saved as it is (M-Pad-Flasher
+takes its `raw.bin` and checks it against the SHA-256 saved with it), or a
+`.bin` image.
 
 ## The actions
 
 | Action | What it writes |
 | --- | --- |
-| **Back up the whole flash** | nothing: saves the 1 MiB flash image and a `.json` describing it |
+| **Back up the whole flash** | nothing: saves the flash image (1 MiB; 512 KiB on a Pocket) and a `.json` describing it |
 | **Restore a backup** | the parts that differ; a backup of another unit keeps this unit's own factory data (calibration, Bluetooth address). With **Keep this unit's bootloader**, not the boot area (16 KiB): an older backup then leaves a newer m-bootloader in place |
 | **Install firmware (.fwsc)** | the firmware from an M-VAVE package (or a custom one in the same format); the unit's boot area is kept. Nothing outside the package is erased |
 | **Install m-bootloader** | the boot area only (16 KiB), the build for the identified model; of the unit's boot configuration, which it does not read, only the chip key that firmware installers need is kept |
@@ -149,7 +183,7 @@ earlier firmware with its data.
 
 The **Fame MiniFM** is treated as an FM-1. Either model's package installs on
 the other because `MiniFM_016` and `FM-1_016` share a chip key, data layout and
-boot area. M-Flasher warns if the installed firmware's model codes conflict
+boot area. M-Pad-Flasher warns if the installed firmware's model codes conflict
 with each other or with the package target. The unit may report a different
 model after installation, especially with custom firmware. Check the reported
 model after restart before choosing a package in M-UPGRADE. The backup made
@@ -172,7 +206,7 @@ start normally, including 1.2 from Melodee's or fm1-base's installer option. m-b
 **`FAILED -5` on the unit's screen:** Melodee's **Return to official V15**, and
 M-UPGRADE on an SMK-37 running Felucca-family firmware, stop there because the
 unit's boot area differs from the package's, as it does with any m-bootloader.
-The boot area and firmware stay as they were. Restore a backup with M-Flasher
+The boot area and firmware stay as they were. Restore a backup with M-Pad-Flasher
 instead, or install the firmware and then put back the stock bootloader.
 
 ## Saving a backup
@@ -181,11 +215,11 @@ Select **Back up the whole flash**, then **Save full backup…** to choose a
 folder and filename. Suggested names, automatic backups and CLI exports
 include the model, date, time and installed firmware when known, for example
 `fm1-20261220-143052-SHRUB-V2.55.bin`. You can edit the suggested name.
-Keep the `.bin` and its matching `.json` together so M-Flasher can check the
+Keep the `.bin` and its matching `.json` together so M-Pad-Flasher can check the
 image and identify the unit when restoring. Choose a new name if either file
 already exists.
 
-Before the first write of each session, M-Flasher automatically saves a
+Before the first write of each session, M-Pad-Flasher automatically saves a
 separate recovery backup in the default folder, even if you have already used
 **Save full backup…**. If a write fails after erasing starts, a manual backup
 can contain a mix of old and new data. While any written sector remains
@@ -195,11 +229,11 @@ export. Writing a different area, such as the bootloader, leaves that warning
 in place. Retry the interrupted write or restore the original recovery backup
 before switching off the unit.
 
-Before each later write, M-Flasher checks both recovery files. If either is
+Before each later write, M-Pad-Flasher checks both recovery files. If either is
 unavailable or has changed, it saves another copy of the original pair.
 If it can't save the copy, the write stops before erasing any sectors.
 
-The **Backups** link opens the default folder, `Documents/M-Flasher/backups`
+The **Backups** link opens the default folder, `Documents/M-Pad-Flasher/backups`
 in your home folder.
 
 ## The flash map
@@ -215,16 +249,16 @@ and verified. Hover over a sector to see its address and contents.
 The same executable is a command-line tool when given arguments:
 
 ```sh
-m-flasher find                 # the units in download mode (and those running, on USB MIDI)
-m-flasher download-mode        # switch a running unit to download mode over USB MIDI
-m-flasher download-mode --port NAME   # the same, for a port whose name isn't recognised
-m-flasher restart              # leave download mode: the unit resets and starts its firmware
-m-flasher info                 # what is on the unit
-m-flasher backup [DIR]
-m-flasher restore BACKUP.bin
-m-flasher firmware PACKAGE.fwsc
-m-flasher bootloader [--stock PACKAGE.fwsc | --file UBOOT.boot]
-m-flasher run-ram IMAGE --addr 0x01C28000 [--call FC60]... [--read ADDR:LEN -o OUT]
+m-pad-flasher find                 # the units in download mode (and those running, on USB MIDI)
+m-pad-flasher download-mode        # switch a running unit to download mode over USB MIDI
+m-pad-flasher download-mode --port NAME   # the same, for a port whose name isn't recognised
+m-pad-flasher restart              # leave download mode: the unit resets and starts its firmware
+m-pad-flasher info                 # what is on the unit
+m-pad-flasher backup [DIR]
+m-pad-flasher restore BACKUP.bin
+m-pad-flasher firmware PACKAGE.fwsc
+m-pad-flasher bootloader [--stock PACKAGE.fwsc | --file UBOOT.boot]
+m-pad-flasher run-ram IMAGE --addr 0x01C28000 [--call FC60]... [--read ADDR:LEN -o OUT]
 ```
 
 Options: `--device PATH` (with more than one unit), `--board fm1|smk37` (when
@@ -233,22 +267,22 @@ the model is uncertain), `--backup-dir DIR`, `--yes`, `--keep-bootloader`
 start the unit once written). Changes are shown first
 and need a typed `yes`, or `--yes`.
 
-- Windows: `M-Flasher.exe info`; Windows asks for administrator rights the
+- Windows: `M-Pad-Flasher.exe info`; Windows asks for administrator rights the
   same way, or run it from an administrator prompt.
-- macOS: `/Applications/M-Flasher.app/Contents/MacOS/M-Flasher info`, from
+- macOS: `/Applications/M-Pad-Flasher.app/Contents/MacOS/M-Pad-Flasher info`, from
   Terminal; it asks for the password the same way, or run it with `sudo`. Not
   over SSH: macOS asks about the removable volume only on the screen.
-- Linux: `m-flasher info` (from the tarball: `./m-flasher info`); `man m-flasher` with the packages.
+- Linux: `m-pad-flasher info` (from the tarball: `./m-pad-flasher info`); `man m-pad-flasher` with the packages.
 
 ## Running your own program in RAM
 
-`m-flasher run-ram` is for developers: it uploads a program of your own to the
+`m-pad-flasher run-ram` is for developers: it uploads a program of your own to the
 chip's RAM through download mode, starts it, and then talks to it. It is how
-m-bootloader's flash loader is started, without M-Flasher's own loader and
+m-bootloader's flash loader is started, without M-Pad-Flasher's own loader and
 without any flash operation.
 
 ```sh
-m-flasher run-ram prog.bin --addr 0x01C28000 --call FC60 --call FC61 \
+m-pad-flasher run-ram prog.bin --addr 0x01C28000 --call FC60 --call FC61 \
                   --read 0x01C28000:4096 -o ram.bin
 ```
 
@@ -258,7 +292,7 @@ m-flasher run-ram prog.bin --addr 0x01C28000 --call FC60 --call FC61 \
   `0x01C7FD80`: the flash loader's two 32 KiB slots, then the app slot from
   `0x01C30000`. The image must end by `0x01C7FD80`, where the retained area
   starts. It is refused otherwise, and also when it would overwrite an
-  M-Flasher loader that is running: use the other slot, or for an image over 32
+  M-Pad-Flasher loader that is running: use the other slot, or for an image over 32
   KiB, switch the unit off and on in download mode first.
 - `--call OPCODE` (16-bit hex, repeatable) sends the 16-byte command (the
   opcode, then `FF`s) and prints the program's 16-byte answer in hex; the
@@ -275,14 +309,14 @@ m-flasher run-ram prog.bin --addr 0x01C28000 --call FC60 --call FC61 \
 A program doesn't have to go back to the ROM. It can move to its own stack as
 soon as it starts, turn off interrupts and the watchdog, and never return,
 which is how m-bootloader's RAM stage runs. The ROM's USB service stops then,
-before it answers the jump, so M-Flasher says it can't confirm the start and
+before it answers the jump, so M-Pad-Flasher says it can't confirm the start and
 exits with success: go by what the unit does. `--call` and `--read` can't be
 used with such a program, and asking for them gives an error.
 
 This **runs arbitrary code on the chip**: only run programs you trust and
 understand. It does not write to the flash itself, but a program of yours can
 do anything the chip can. Nothing is kept: **switching the unit off and on
-again returns it to normal**. It works whether or not M-Flasher's loader was
+again returns it to normal**. It works whether or not M-Pad-Flasher's loader was
 started before, and does not start it.
 
 ## Slow USB ports

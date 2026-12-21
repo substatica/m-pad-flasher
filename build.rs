@@ -3,33 +3,33 @@
 // the download-mode disk (see src/windows_helper.rs).
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=windows/m-flasher.ico");
+    println!("cargo:rerun-if-changed=windows/m-pad-flasher.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     let manifest = || {
         use embed_manifest::manifest::{DpiAwareness, ExecutionLevel, Setting};
-        embed_manifest::new_manifest("M-Flasher")
+        embed_manifest::new_manifest("M-Pad-Flasher")
             .requested_execution_level(ExecutionLevel::AsInvoker)
             .long_path_aware(Setting::Enabled)
             .dpi_awareness(DpiAwareness::PerMonitorV2)
     };
     // Inline RC strings add a space before the UTF-8 BOM with windres,
     // so Windows rejects the entire manifest. Embed the XML verbatim.
-    let xml = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("m-flasher.manifest");
+    let xml = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("m-pad-flasher.manifest");
     std::fs::write(&xml, manifest().to_string()).expect("writing the Windows manifest");
     let mut res = winresource::WindowsResource::new();
-    res.set_icon("windows/m-flasher.ico")
+    res.set_icon("windows/m-pad-flasher.ico")
         .set_manifest_file(xml.to_str().unwrap())
-        .set("FileDescription", "M-Flasher")
-        .set("ProductName", "M-Flasher")
+        .set("FileDescription", "M-Pad-Flasher")
+        .set("ProductName", "M-Pad-Flasher")
         // who made it and what the file is called: antivirus heuristics score a
         // nearly empty version resource as suspicious
-        .set("CompanyName", "Julius Vitkauskas")
-        .set("LegalCopyright", "Copyright (c) 2026 Julius Vitkauskas, MIT License")
-        .set("OriginalFilename", "M-Flasher.exe")
-        .set("InternalName", "m-flasher")
-        .set("Comments", "https://github.com/jvitkauskas/m-flasher");
+        .set("CompanyName", "substatica")
+        .set("LegalCopyright", "Copyright (c) 2026 Julius Vitkauskas, 2026 substatica, MIT License")
+        .set("OriginalFilename", "M-Pad-Flasher.exe")
+        .set("InternalName", "m-pad-flasher")
+        .set("Comments", "https://github.com/substatica/m-pad-flasher");
     if let Err(e) = res.compile() {
         // the release builds (MSVC) need both; a cross-build without a resource
         // compiler (windres) gets the manifest alone

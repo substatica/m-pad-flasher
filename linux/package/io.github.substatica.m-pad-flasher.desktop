@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=M-Pad-Flasher
+GenericName=Synthesizer Firmware Flasher
+Comment=Back up, restore and reinstall the firmware of an M-VAVE FM-1, SMK-37 or SMC-PAD Pocket
+Exec=m-pad-flasher
+Icon=io.github.substatica.m-pad-flasher
+Terminal=false
+Categories=Utility;
+Keywords=M-VAVE;FM-1;SMK-37;firmware;bootloader;backup;flash;
+StartupWMClass=io.github.substatica.m-pad-flasher

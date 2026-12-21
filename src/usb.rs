@@ -9,8 +9,9 @@ use super::{Data, ScsiError, cmd_name};
 use rusb::{Direction, GlobalContext, TransferType};
 use std::time::Duration;
 
-pub const VID: u16 = 0x4C4A;
-pub const PID: u16 = 0x8057;
+use crate::chip::Chip;
+
+pub const VID: u16 = crate::chip::USB_VID;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
 const CBW_SIGNATURE: u32 = 0x4342_5355; // "USBC"
@@ -35,7 +36,7 @@ fn failed(what: &str, e: rusb::Error) -> ScsiError {
 fn needs_root(e: rusb::Error) -> ScsiError {
     ScsiError::NeedsAdmin(format!(
         "no permission to take the unit from the system's USB disk driver ({e}): {}",
-        if cfg!(target_os = "macos") { "run M-Flasher with sudo" } else { "install the udev rule and reconnect the unit, or run as root" }
+        if cfg!(target_os = "macos") { "run M-Pad-Flasher with sudo" } else { "install the udev rule and reconnect the unit, or run as root" }
     ))
 }
 
@@ -48,8 +49,12 @@ fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
+fn chip_of(d: &rusb::Device<GlobalContext>) -> Option<Chip> {
+    d.device_descriptor().ok().and_then(|dd| Chip::from_usb(dd.vendor_id(), dd.product_id()))
+}
+
 fn is_unit(d: &rusb::Device<GlobalContext>) -> bool {
-    d.device_descriptor().is_ok_and(|dd| dd.vendor_id() == VID && dd.product_id() == PID)
+    chip_of(d).is_some()
 }
 
 /// The USB device of the unit at path, and its mass-storage interface with
@@ -64,7 +69,7 @@ fn find(path: &str) -> Result<(rusb::Device<GlobalContext>, u8, u8, u8, usize), 
         .find(|d| path_of(d) == path)
         .ok_or_else(|| ScsiError::Failed(format!("{path}: the unit is no longer connected")))?;
     if !is_unit(&dev) {
-        return Err(ScsiError::Failed(format!("{path} is not a unit in download mode (USB {VID:04X}:{PID:04X})")));
+        return Err(ScsiError::Failed(format!("{path} is not a unit in download mode (USB {VID:04X}:8057 or {VID:04X}:2542)")));
     }
     let config = dev.active_config_descriptor().map_err(|e| failed("cannot read the USB configuration", e))?;
     for iface in config.interfaces() {
@@ -103,7 +108,7 @@ impl Device {
         // driver is attached). Root can take the whole device from it.
         if claimed.is_err() && cfg!(target_os = "macos") {
             if !is_root() {
-                return Err(ScsiError::NeedsAdmin("macOS's disk driver holds the unit: run M-Flasher with sudo".into()));
+                return Err(ScsiError::NeedsAdmin("macOS's disk driver holds the unit: run M-Pad-Flasher with sudo".into()));
             }
             handle.detach_kernel_driver(iface).map_err(|e| failed("cannot take the unit from macOS's disk driver", e))?;
             // after a capture macOS takes a moment to offer the interface again
@@ -119,7 +124,7 @@ impl Device {
         claimed.map_err(|e| match e {
             rusb::Error::Access | rusb::Error::Busy => needs_root(e),
             e if cfg!(target_os = "macos") => ScsiError::Failed(format!(
-                "macOS did not let M-Flasher use the unit ({e}). It asks once to allow access to files on \
+                "macOS did not let M-Pad-Flasher use the unit ({e}). It asks once to allow access to files on \
                  a removable volume: if that was refused, allow it in System Settings > Privacy & Security \
                  > Files & Folders. (Over SSH macOS cannot ask.)"
             )),
@@ -137,7 +142,7 @@ impl Device {
         Ok(d)
     }
 
-    /// Reads away what the unit still has to send from before M-Flasher took
+    /// Reads away what the unit still has to send from before M-Pad-Flasher took
     /// it over (the status of the disk driver's last command, say), so that
     /// the first command starts in step. Normally there is nothing, and the
     /// first read just times out.
@@ -312,7 +317,8 @@ pub fn find_devices() -> Vec<(String, String)> {
         .filter(is_unit)
         .map(|d| {
             let p = path_of(&d);
-            let desc = format!("WL82 UBOOT1.00 (USB bus {}, device {})", d.bus_number(), d.address());
+            let vendor = chip_of(&d).map_or("WL82", Chip::vendor);
+            let desc = format!("{vendor} UBOOT1.00 (USB bus {}, device {})", d.bus_number(), d.address());
             (p, desc)
         })
         .collect()

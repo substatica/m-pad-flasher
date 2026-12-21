@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.substatica.m-pad-flasher</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND OFL-1.1</project_license>
+  <name>M-Pad-Flasher</name>
+  <summary>Back up, restore and reinstall the firmware of M-VAVE synthesizers and pads</summary>
+  <developer id="io.github.substatica">
+    <name>substatica (after M-Flasher by Julius Vitkauskas)</name>
+  </developer>
+  <description>
+    <p>
+      M-Pad-Flasher backs up, restores and reinstalls the firmware of an M-VAVE FM-1 or
+      SMK-37 Pro / Elite over USB, and installs m-bootloader. It also backs up and
+      restores the whole flash of the M-VAVE SMC-PAD Pocket and Donner Starrypad
+      Mini. It talks to the chip's built-in USB download mode, so it also works
+      when the firmware on the unit is broken. A fork of M-Flasher by Julius
+      Vitkauskas.
+    </p>
+    <ul>
+      <li>Back up the whole flash, and restore a backup</li>
+      <li>Install firmware from M-VAVE's .fwsc packages, as downloaded</li>
+      <li>Install m-bootloader, or put the stock one back</li>
+      <li>A flash map shows what will change before anything is written</li>
+    </ul>
+    <p>Unofficial: not affiliated with M-VAVE or JieLi.</p>
+  </description>
+  <launchable type="desktop-id">io.github.substatica.m-pad-flasher.desktop</launchable>
+  <url type="homepage">https://github.com/substatica/m-pad-flasher</url>
+  <url type="bugtracker">https://github.com/substatica/m-pad-flasher/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/substatica/m-pad-flasher/main/docs/screenshot.jpg</image>
+      <caption>Connected to an SMK-37 Pro: the device, the operations and the flash map</caption>
+    </screenshot>
+  </screenshots>
+  <provides>
+    <binary>m-pad-flasher</binary>
+    <!-- a unit in download mode -->
+    <modalias>usb:v4C4Ap8057d*</modalias>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

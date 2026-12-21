@@ -42,12 +42,13 @@ pub struct FakeFlash {
     /// Behave like our loader: on-chip CRC32 and a unique ID.
     pub own: Option<String>,
     pub reads: usize,
+    pub chip: crate::chip::Chip,
 }
 
 impl FakeFlash {
     pub fn new(mem: Vec<u8>) -> Self {
         FakeFlash { mem, key: 0x980F, id: 0xEB6014, fail_writes: 0, fail_at: None,
-                    disconnect_on_program: false, programmed: 0, own: None, reads: 0 }
+                    disconnect_on_program: false, programmed: 0, own: None, reads: 0, chip: crate::chip::Chip::Ac791n }
     }
 }
 
@@ -57,6 +58,12 @@ impl Flash for FakeFlash {
     }
     fn chip_key(&self) -> u16 {
         self.key
+    }
+    fn chip(&self) -> crate::chip::Chip {
+        self.chip
+    }
+    fn flash_size(&self) -> usize {
+        self.mem.len()
     }
     fn flash_id(&self) -> u32 {
         self.id
@@ -1585,7 +1592,7 @@ fn backups_in_the_same_second_keep_both() {
     assert_eq!(std::fs::read(&a).unwrap()[0], 0xFF);
     assert_eq!(std::fs::read(&b).unwrap()[0], 0);
     assert!(a.with_extension("json").exists() && b.with_extension("json").exists());
-    // a name another M-Flasher took in the meantime is never written over
+    // a name another M-Pad-Flasher took in the meantime is never written over
     let taken = std::fs::read(&a).unwrap();
     std::fs::remove_file(a.with_extension("json")).unwrap();
     let c = s.save_backup(Some(&dir)).unwrap();
@@ -1607,7 +1614,7 @@ use crate::scsi::{Data, Scsi};
 #[derive(Default)]
 pub struct MockRom {
     pub log: Vec<(Vec<u8>, Vec<u8>)>,
-    /// A running M-Flasher loader: (version, address); answers FC40 as it does.
+    /// A running M-Pad-Flasher loader: (version, address); answers FC40 as it does.
     pub loader: Option<(&'static str, u32)>,
     /// Fail this many FD61 commands (a transfer error), then work.
     pub fail_reads: usize,
@@ -1642,6 +1649,15 @@ pub struct MockRom {
     pub fail_online: usize,
     /// Commands the ROM doesn't know are answered without an echo, not refused.
     pub no_echo: bool,
+    /// A Pocket's BR25 ROM: its inquiry, and the Pocket loader.
+    pub br25: bool,
+}
+
+/// The version in the bundled Pocket loader.
+fn pocket_version() -> &'static str {
+    let img: &'static [u8] = include_bytes!("../data/pocket-loader-a.bin");
+    let at = img.windows(4).position(|w| w == b"PPFL").unwrap();
+    std::str::from_utf8(&img[at + 4..at + 7]).unwrap()
 }
 
 /// The version in the bundled loader.
@@ -1660,7 +1676,7 @@ impl Scsi for MockRom {
             }
             if let Data::In(b) = data {
                 b[8..32].fill(b' ');
-                b[8..12].copy_from_slice(b"WL82");
+                b[8..12].copy_from_slice(if self.br25 { b"BR25" } else { b"WL82" });
                 b[16..25].copy_from_slice(b"UBOOT1.00");
             }
             return Ok(36 - self.short_inquiry);
@@ -1716,7 +1732,7 @@ impl Scsi for MockRom {
                     match op {
                         0xFB08 => {
                             let at = u32::from_be_bytes(cdb[2..6].try_into().unwrap());
-                            self.loader = Some((bundled_version(), at));
+                            self.loader = Some((if self.br25 { pocket_version() } else { bundled_version() }, at));
                             self.no_flash = self.no_flash_starts > 0;
                             self.no_flash_starts = self.no_flash_starts.saturating_sub(1);
                             if self.lose_jump_answers > 0 {
@@ -1742,7 +1758,7 @@ impl Scsi for MockRom {
                 }
                 b[..2].copy_from_slice(&cdb[..2]);
                 if let (0xFC40, Some((v, at))) = (op, self.loader) {
-                    b[2..6].copy_from_slice(b"MFLR");
+                    b[2..6].copy_from_slice(if self.br25 { b"PPFL" } else { b"MFLR" });
                     b[6..9].copy_from_slice(v.as_bytes());
                     b[10..14].copy_from_slice(&at.to_be_bytes());
                 }
@@ -2124,4 +2140,204 @@ fn a_unit_without_a_loader_is_not_asked_again() {
     // asking for another tool's loader fails every time: not taken for "none"
     let (_, c) = start(MockRom { fail_online: 4, ..Default::default() });
     assert!(matches!(c, Err(ScsiError::Failed(e)) if e.contains("0xfc0a")));
+}
+
+// The SMC-PAD Pocket and Starrypad Mini (BR25, 512 KiB)
+
+#[test]
+fn a_br25_unit_starts_the_pocket_loader() {
+    let (log, c) = start(MockRom { br25: true, flash_id: 0xCD7013, ..Default::default() });
+    let c = c.ok().unwrap();
+    assert_eq!(jumps(&c), vec![0x20000], "{log:?}");
+    assert_eq!(c.chip(), crate::chip::Chip::Br25);
+    assert_eq!(Flash::chip_key(&c), crate::jl::BR25_CHIP_KEY, "assumed: its key register reads 0");
+    assert_eq!(Flash::flash_size(&c), 0x80000);
+    assert_eq!(c.flash_id(), 0xCD7013);
+    assert!(!c.device().log.iter().any(|(cdb, _)| cdb[..2] == [0xFC, 0x09]), "the AC791N's chip-key read is not sent");
+    // a Pocket loader already running is used again
+    let (log, c) = start(MockRom { br25: true, loader: Some((pocket_version(), 0x24000)), ..Default::default() });
+    assert!(jumps(&c.ok().unwrap()).is_empty(), "{log:?}");
+}
+
+/// A Pocket's flash, blank but for its own data (0x75000..): `mark`.
+fn pocket_flash(mark: u8) -> FakeFlash {
+    let mut mem = vec![0xFF; 0x80000];
+    mem[0x7E000..0x7E010].fill(mark);
+    mem[0x10000..0x10010].fill(0x11);
+    FakeFlash { chip: crate::chip::Chip::Br25, id: 0xCD7013, ..FakeFlash::new(mem) }
+}
+
+#[test]
+fn a_pocket_is_read_whole_and_mapped_in_128_sectors() {
+    let s = session_with(pocket_flash(1));
+    assert_eq!(s.flash.len(), 0x80000);
+    assert_eq!(s.board().map(|b| b.key), Some("pocket"));
+    assert!(s.analysis.certain);
+    assert_eq!(s.bootloader_suggestion(), None, "no m-bootloader for the BR25");
+    assert_eq!(sector_map(&s.flash, s.dev.chip_key(), s.board()).len(), 128);
+    assert!(s.info().iter().any(|(k, v)| *k == "chip key" && v.contains("assumed")));
+}
+
+#[test]
+fn a_pocket_takes_no_packages_or_bootloaders() {
+    let s = session_with(pocket_flash(1));
+    for r in [s.plan_firmware(b"x"), s.plan_bootloader(None, None)] {
+        assert!(matches!(r, Err(Error::Refused(e)) if e.contains("install page")));
+    }
+}
+
+#[test]
+fn a_pocket_restore_keeps_another_pads_own_data_out() {
+    let s = session_with(pocket_flash(1));
+    // a 1 MiB backup is not this unit's
+    assert!(matches!(s.plan_restore(&vec![0xFF; 0x100000], None, false), Err(Error::Refused(e)) if e.contains("512 KiB")));
+    // its own backup: everything, keep_bootloader or not (sector 0 goes with the firmware)
+    let mut own = s.flash.clone();
+    own[0x10000..0x10010].fill(0x22);
+    own[0x0000..0x10].fill(0x33);
+    let p = s.plan_restore(&own, None, true).unwrap();
+    assert_eq!(p.sectors, vec![0x0000, 0x10000]);
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    // another pad's: its 0x75000.. is not written
+    let mut other = own.clone();
+    other[0x7E000..0x7E010].fill(2);
+    let p = s.plan_restore(&other, None, false).unwrap();
+    assert_eq!(p.sectors, vec![0x0000, 0x10000]);
+    assert_eq!(&p.target[0x7E000..0x7E010], &[1; 16]);
+    assert!(p.warnings.iter().any(|w| w.contains("another unit")), "{:?}", p.warnings);
+}
+
+/// Local images (never in the repository: the pads' own data), in
+/// FLASHER_TEST_DATA: pocket-mvave.bin and pocket-donner.bin, factory;
+/// pocket-fm1.bin, Pocket Pad FM-1 on the open bootloader.
+#[test]
+fn pocket_images_are_identified_and_mapped() {
+    let key = crate::jl::BR25_CHIP_KEY;
+    for (name, firmware, model) in [("pocket-mvave.bin", "SMC-PAD Pocket_004", Some("SMC-PAD Pocket")),
+                                    ("pocket-donner.bin", "STARRYPAD MINI_010", Some("Starrypad Mini")),
+                                    ("pocket-fm1.bin", "Pocket Pad FM-1 1.2.0", None)] {
+        let img = need!(name);
+        let a = Analysis::new(&img, Some(0xCD7013), key);
+        assert_eq!(a.board.map(|b| b.key), Some("pocket"), "{name}");
+        assert!(a.certain);
+        assert_eq!(a.app_status, AppStatus::Ok, "{name}: the files' CRCs");
+        assert!(a.firmware_text.starts_with(firmware), "{name}: {}", a.firmware_text);
+        assert_eq!(crate::pocket::installed(&img, key).factory_model, model, "{name}");
+        assert_eq!(a.bootloader, if model.is_some() { crate::boards::BootKind::Stock } else { crate::boards::BootKind::Open });
+        let map = sector_map(&img, key, a.board);
+        assert_eq!(map.len(), 128);
+        assert_eq!(map[0], Region::Boot);
+        assert_eq!(map[0x7F], Region::Mac, "{name}");
+        assert_eq!(map[0x7E], Region::Calibration, "{name}");
+        assert_eq!(map[if model.is_some() { 0x02 } else { 0x0A }], Region::Firmware, "{name}");
+        assert_eq!(map[if model.is_some() { 0x25 } else { 0x71 }], Region::Settings, "{name}: {map:?}");
+    }
+}
+
+#[test]
+fn a_pocket_goes_back_to_factory_from_its_backup() {
+    let fm1 = need!("pocket-fm1.bin");
+    let donner = need!("pocket-donner.bin");
+    let mvave = need!("pocket-mvave.bin");
+    let f = || FakeFlash { chip: crate::chip::Chip::Br25, id: 0xCD7013, ..FakeFlash::new(fm1.clone()) };
+    // its own backup: the factory firmware, sector 0 and all
+    let mut s = session_with(f());
+    let p = s.plan_restore(&donner, None, false).unwrap();
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    apply(&mut s, &p).unwrap();
+    assert_eq!(s.dev.mem, donner);
+    assert!(s.analysis.firmware_text.starts_with("STARRYPAD MINI_010"), "{}", s.analysis.firmware_text);
+    // the other brand's: its firmware, this pad's own data kept
+    let mut s = session_with(f());
+    let p = s.plan_restore(&mvave, None, false).unwrap();
+    assert!(p.warnings.iter().any(|w| w.contains("another unit")), "{:?}", p.warnings);
+    apply(&mut s, &p).unwrap();
+    assert_eq!(s.dev.mem[0x75000..], fm1[0x75000..]);
+    assert_eq!(s.dev.mem[..0x75000], mvave[..0x75000]);
+}
+
+/// A ZIP as Pocket Pad FM-1's install page writes it (stored), or deflated.
+fn zip_of(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
+    let (mut out, mut central) = (vec![], vec![]);
+    for (name, data) in files {
+        let body = if deflate { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };
+        let local = out.len() as u32;
+        let head = |sig: u32, central: bool| {
+            let mut h = sig.to_le_bytes().to_vec();
+            if central {
+                h.extend(20u16.to_le_bytes());
+            }
+            h.extend(20u16.to_le_bytes());
+            h.extend(0u16.to_le_bytes());
+            h.extend((if deflate { 8u16 } else { 0 }).to_le_bytes());
+            h.extend([0; 4]);
+            h.extend(crate::formats::crc32(data).to_le_bytes());
+            h.extend((body.len() as u32).to_le_bytes());
+            h.extend((data.len() as u32).to_le_bytes());
+            h.extend((name.len() as u16).to_le_bytes());
+            h.extend(0u16.to_le_bytes());
+            if central {
+                h.extend([0; 10]); // comment length, disk, attributes
+                h.extend(local.to_le_bytes());
+            }
+            h.extend(name.as_bytes());
+            h
+        };
+        out.extend(head(0x0403_4B50, false));
+        out.extend(&body);
+        central.extend(head(0x0201_4B50, true));
+    }
+    let at = out.len() as u32;
+    out.extend(&central);
+    out.extend(0x0605_4B50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0; 2]);
+    out
+}
+
+#[test]
+fn an_install_page_backup_is_read_from_its_zip() {
+    let dir = std::env::temp_dir().join(format!("mpadflasher-zip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let raw: Vec<u8> = (0..0x80000u32).map(|i| (i * 7 >> 3) as u8).collect();
+    let sha: String = <sha2::Sha256 as sha2::Digest>::digest(&raw).iter().map(|b| format!("{b:02x}")).collect();
+    let info = format!("{{\n \"firmware\": \"STARRYPAD MINI_010\",\n \"factory\": true,\n \"sha256\": {{\n  \"raw.bin\": \"{sha}\"\n }}\n}}\n");
+    for deflate in [false, true] {
+        let path = dir.join(format!("backup-{deflate}.zip"));
+        std::fs::write(&path, zip_of(&[("raw.bin", &raw), ("view.bin", &raw), ("info.json", info.as_bytes())], deflate)).unwrap();
+        assert_eq!(crate::ops::read_backup(&path).unwrap(), raw, "deflated: {deflate}");
+    }
+    // a damaged raw.bin, or no info.json: refused
+    let mut bad = raw.clone();
+    bad[5] ^= 1;
+    let path = dir.join("bad.zip");
+    std::fs::write(&path, zip_of(&[("raw.bin", &bad), ("info.json", info.as_bytes())], false)).unwrap();
+    assert!(matches!(crate::ops::read_backup(&path), Err(Error::Refused(e)) if e.contains("damaged")));
+    std::fs::write(&path, zip_of(&[("raw.bin", &raw)], false)).unwrap();
+    assert!(matches!(crate::ops::read_backup(&path), Err(Error::Refused(e)) if e.contains("info.json")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The install page's real backup of a Starrypad Mini (local only): its
+/// raw.bin is the same image as the loader reads.
+#[test]
+fn the_install_pages_backup_of_a_donner_restores() {
+    let _ = need!("pocket-donner.zip");
+    let dir = std::env::var("FLASHER_TEST_DATA").unwrap();
+    let raw = crate::ops::read_backup(&std::path::Path::new(&dir).join("pocket-donner.zip")).unwrap();
+    assert_eq!(raw, need!("pocket-donner.bin"));
+}
+
+#[test]
+fn a_few_retries_on_the_pocket_are_not_blamed_on_the_cable() {
+    use crate::{chip::Chip, ops::retry_note};
+    assert_eq!(retry_note(Chip::Br25, 0, "", false), None);
+    let few = retry_note(Chip::Br25, 3, "reading 0x08000", false).unwrap();
+    assert!(few.contains("normal in the Pocket's download mode") && !few.contains("cable"), "{few}");
+    assert!(retry_note(Chip::Br25, 16, "x", true).unwrap().contains("so far (last: x): check the cable"));
+    assert!(retry_note(Chip::Ac791n, 1, "x", false).unwrap().ends_with("check the cable and port"));
 }

@@ -2,12 +2,12 @@
 //!
 //! Only root may take the unit from macOS's disk driver, and after that only
 //! root may open it. The window stays a normal app (in the Dock, its files the
-//! user's); when it first opens a unit it starts `M-Flasher --usb-helper` as
+//! user's); when it first opens a unit it starts `M-Pad-Flasher --usb-helper` as
 //! root, after the system's password dialog, and passes it each command over
 //! a pipe. The helper is started with AuthorizationExecuteWithPrivileges, as a
 //! child of the app: macOS lets a root process use the unit only when it
-//! descends from a process of the user's (M-Flasher here, Terminal under sudo),
-//! and then asks the user, once, to let M-Flasher access the removable volume
+//! descends from a process of the user's (M-Pad-Flasher here, Terminal under sudo),
+//! and then asks the user, once, to let M-Pad-Flasher access the removable volume
 //! (the unit). Started any other way (osascript's administrator privileges, a
 //! launchd job, "responsible for itself") it is refused without asking. The
 //! call is deprecated, but nothing newer starts a root process that way.
@@ -23,7 +23,7 @@ use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Mutex;
 
-/// `M-Flasher --usb-helper`: the root helper.
+/// `M-Pad-Flasher --usb-helper`: the root helper.
 pub const USB_HELPER: &str = "--usb-helper";
 
 const FIND: u8 = 1;
@@ -53,14 +53,14 @@ static HELPER: Mutex<Option<Helper>> = Mutex::new(None);
 impl Helper {
     /// Starts the helper after the system's password dialog.
     fn start() -> Result<Helper, ScsiError> {
-        let refused = || ScsiError::NeedsAdmin("M-Flasher needs an administrator's password to reach the unit: reconnect it to be asked again".into());
+        let refused = || ScsiError::NeedsAdmin("M-Pad-Flasher needs an administrator's password to reach the unit: reconnect it to be asked again".into());
         let exe = std::env::current_exe().map_err(|e| ScsiError::Failed(e.to_string()))?;
         let path = CString::new(exe.as_os_str().as_bytes()).map_err(|e| ScsiError::Failed(e.to_string()))?;
         let arg = CString::new(USB_HELPER).unwrap();
         let argv = [arg.as_ptr(), std::ptr::null()];
-        let prompt = c"M-Flasher needs administrator rights to reach the unit's USB download mode.";
+        let prompt = c"M-Pad-Flasher needs administrator rights to reach the unit's USB download mode.";
         // Looked up when needed, not linked: the call is long deprecated, and
-        // were macOS to drop it, a linked M-Flasher would not start at all,
+        // were macOS to drop it, a linked M-Pad-Flasher would not start at all,
         // not even for the command line under sudo, which doesn't use it.
         type Execute = unsafe extern "C" fn(*mut c_void, *const c_char, u32, *const *const c_char, *mut *mut libc::FILE) -> i32;
         // SAFETY: dlsym with a valid C string; a null pointer is None, and
@@ -70,7 +70,7 @@ impl Helper {
         };
         let Some(execute) = execute else {
             return Err(ScsiError::NeedsAdmin(
-                "this macOS no longer lets an app ask for administrator rights this way: run M-Flasher from Terminal \
+                "this macOS no longer lets an app ask for administrator rights this way: run M-Pad-Flasher from Terminal \
                  with sudo".into()));
         };
         // SAFETY: Security framework calls with initialised items; every
@@ -250,10 +250,15 @@ fn registry_units() -> Vec<(String, String)> {
             if service == 0 {
                 break;
             }
-            if number(service, c"idVendor") == Some(usb::VID as i64) && number(service, c"idProduct") == Some(usb::PID as i64) {
+            let chip = match (number(service, c"idVendor"), number(service, c"idProduct")) {
+                (Some(v), Some(p)) => crate::chip::Chip::from_usb(v as u16, p as u16).filter(|_| v == usb::VID as i64),
+                _ => None,
+            };
+            if let Some(chip) = chip {
                 if let (Some(location), Some(address)) = (number(service, c"locationID"), number(service, c"USB Address")) {
                     let bus = (location >> 24) & 0xff;
-                    out.push((format!("usb:{bus}-{address}"), format!("WL82 UBOOT1.00 (USB bus {bus}, device {address})")));
+                    out.push((format!("usb:{bus}-{address}"),
+                              format!("{} UBOOT1.00 (USB bus {bus}, device {address})", chip.vendor())));
                 }
             }
             IOObjectRelease(service);

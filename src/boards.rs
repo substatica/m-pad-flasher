@@ -1,5 +1,6 @@
 //! The devices this tool knows, and how to tell them apart from a flash image.
 
+use crate::chip::Chip;
 use crate::formats::{
     AppStatus, BOOT_AREA, app_files_status, app_read, app_table, boot_table, bootloader_identity, stored_bootloader,
 };
@@ -29,6 +30,10 @@ pub struct Board {
     /// SMK-37's calibration): such a model is not taken for certain from its
     /// firmware's layout and a flash chip other models have too.
     pub marked: bool,
+    /// The chip, and so the download mode, loader and flash size.
+    pub chip: Chip,
+    /// Whether the loader can show M-Pad-Flasher's screens on the unit.
+    pub display: bool,
 }
 
 pub static FM1: Board = Board {
@@ -43,6 +48,8 @@ pub static FM1: Board = Board {
     menu_key: "PLAY",
     factory: &[KEY_MAC],
     marked: false,
+    chip: Chip::Ac791n,
+    display: true,
 };
 pub static SMK37: Board = Board {
     key: "smk37",
@@ -54,8 +61,26 @@ pub static SMK37: Board = Board {
     menu_key: "SEQ PLAY",
     factory: &[(0xC1000, 0xC2000), KEY_MAC], // USRTRIM: factory key and pad calibration
     marked: true,
+    chip: Chip::Ac791n,
+    display: true,
 };
-pub static BOARDS: [&Board; 2] = [&FM1, &SMK37];
+/// The M-VAVE SMC-PAD Pocket and the Donner Starrypad Mini: one board under two
+/// names, each other's firmware running on it. No m-bootloader, no packages:
+/// backups and restores (pocket.rs).
+pub static POCKET: Board = Board {
+    key: "pocket",
+    name: "SMC-PAD Pocket / Starrypad Mini",
+    tag: "pocket",
+    models: &["SMC-PAD Pocket", "Starrypad Mini"],
+    flash_id: 0xCD7013,
+    other_flash: &[],
+    menu_key: "",
+    factory: &[crate::pocket::FACTORY], // Bluetooth, calibration, key_mac
+    marked: false,
+    chip: Chip::Br25,
+    display: false,
+};
+pub static BOARDS: [&Board; 3] = [&FM1, &SMK37, &POCKET];
 
 /// The flash chip's ID as shown, with whether it is a model's first chip or the
 /// newer one: firmware written before the newer one came may not work on it (not
@@ -78,7 +103,7 @@ fn boards_with_flash(id: u32) -> Vec<&'static Board> {
 
 /// Whether m-bootloader has been run on this flash chip.
 pub fn flash_tested(id: u32) -> bool {
-    BOARDS.iter().any(|b| b.flash_id == id || b.other_flash.contains(&id))
+    BOARDS.iter().filter(|b| b.chip == Chip::Ac791n).any(|b| b.flash_id == id || b.other_flash.contains(&id))
 }
 
 const SMK_TRIM_MARKER: (usize, &[u8]) = (0xC1224, b"trimdat\0");
@@ -122,6 +147,9 @@ pub struct Analysis {
 
 impl Analysis {
     pub fn new(flash: &[u8], flash_id: Option<u32>, key: u16) -> Analysis {
+        if flash.len() == Chip::Br25.flash_size() {
+            return Analysis::pocket(flash, key);
+        }
         let mut a = Analysis {
             evidence: vec![],
             board: None,
@@ -144,7 +172,7 @@ impl Analysis {
         // than one model fits each of them, and is shown once
         let mut shared: Option<(Vec<&'static Board>, String)> = None;
         if let Some((tag, _)) = stored_bootloader(flash).and_then(|b| bootloader_identity(&b)) {
-            for b in BOARDS {
+            for b in BOARDS.iter().filter(|b| b.chip == Chip::Ac791n) {
                 if b.tag == tag {
                     ev.push((b, true, format!("the installed bootloader is built for the {}", b.name)));
                 }
@@ -254,6 +282,26 @@ impl Analysis {
         let text = app_read(flash, BOOT_AREA, app.addr as usize, app.len as usize, key);
         let vm = table.iter().find(|e| e.name == "VM").map(|e| e.addr);
         (self.firmware_text, self.firmware_models) = crate::firmware::identify(&text, vm);
+    }
+
+    /// A Pocket's flash (pocket.rs): the chip says the model, the factory
+    /// firmware which of its two names.
+    fn pocket(flash: &[u8], key: u16) -> Analysis {
+        let i = crate::pocket::installed(flash, key);
+        let why = match i.factory_model {
+            Some(m) => format!("the {m}'s factory firmware"),
+            None => "a BR25 download mode with 512 KiB of flash".into(),
+        };
+        Analysis {
+            evidence: vec![(&POCKET, true, why)],
+            board: Some(&POCKET),
+            certain: true,
+            bootloader: i.bootloader,
+            bootloader_text: i.bootloader_text,
+            app_status: i.app_status,
+            firmware_text: i.firmware_text,
+            firmware_models: i.factory_model.map(|m| vec![m.to_string()]).unwrap_or_default(),
+        }
     }
 
     pub fn model_text(&self) -> String {

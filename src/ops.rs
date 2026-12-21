@@ -8,6 +8,7 @@
 //! backup before the first write of a session.
 
 use crate::boards::{Analysis, BOARDS, Board, BootKind, CHIP_KEY, FLASH_SIZE, factory_ranges, flash_tested, flash_text};
+use crate::chip::Chip;
 use crate::sectormap::{Region, sector_map};
 use crate::formats::{
     AppStatus, BOOT_AREA, Package, SECTOR, app_files_status, crc32, app_table, bankcb_check, bootloader_identity,
@@ -143,7 +144,7 @@ pub struct Session<F: Flash> {
     // Only the pre-write check can establish or replace the recovery pair.
     recovery: Option<Recovery>,
     // A later operation can verify different sectors in the same session.
-    unverified: [bool; FLASH_SIZE / SECTOR],
+    unverified: Vec<bool>,
     pub board_override: Option<&'static Board>,
     /// The flash chip's factory-unique ID (our loader only): which unit this is.
     pub unit_id: Option<String>,
@@ -158,6 +159,20 @@ const LAV: u16 = 0xB51C;
 const AMBER: u16 = 0xFDA0;
 const WHITE: u16 = 0xFFFF;
 
+/// What to say about USB transfers that were sent again. The Pocket's download
+/// mode has a few in most sessions, whatever the cable (each failed at once,
+/// none timed out), and everything is checked by CRC; many hint at the cable.
+pub fn retry_note(chip: Chip, n: u32, last: &str, so_far: bool) -> Option<String> {
+    let so_far = if so_far { " so far" } else { "" };
+    match n {
+        0 => None,
+        1..=15 if chip != Chip::Ac791n => Some(format!(
+            "{n} USB transfers were sent again{so_far} (last: {last}): a few are normal in the Pocket's download mode, \
+             and everything is checked by CRC")),
+        _ => Some(format!("{n} USB transfers had to be sent again{so_far} (last: {last}): check the cable and port")),
+    }
+}
+
 fn screen_text(s: &str) -> String {
     s.to_uppercase().chars().map(|c| if c.is_ascii_alphanumeric() || " -./:<>+?".contains(c) { c } else { ' ' }).collect()
 }
@@ -165,16 +180,17 @@ fn screen_text(s: &str) -> String {
 impl<F: Flash> Session<F> {
     pub fn open(mut dev: F, backup_dir: PathBuf, log: &mut dyn FnMut(String),
                 progress: &mut dyn FnMut(usize, usize)) -> Result<Self, Error> {
-        if dev.chip_key() != CHIP_KEY {
+        if dev.chip() == Chip::Ac791n && dev.chip_key() != CHIP_KEY {
             log(format!("Note: chip key 0x{:04X} (0x{CHIP_KEY:04X} expected)", dev.chip_key()));
         }
+        let size = dev.flash_size();
         log(format!("Flash chip {}", flash_text(dev.flash_id())));
         log("Reading the flash".into());
         let started = std::time::Instant::now();
-        let a = dev.read(0, FLASH_SIZE, &mut |d| progress(d, FLASH_SIZE))?;
-        let rate = FLASH_SIZE as f64 / 1024.0 / started.elapsed().as_secs_f64().max(1e-3);
+        let a = dev.read(0, size, &mut |d| progress(d, size))?;
+        let rate = size as f64 / 1024.0 / started.elapsed().as_secs_f64().max(1e-3);
         log(format!("Read in {:.1} s ({rate:.0} KB/s)", started.elapsed().as_secs_f64()));
-        if rate < 400.0 {
+        if rate < 400.0 && dev.chip() == Chip::Ac791n {
             // Some USB controllers (seen: AMD's chipset one) collect only a few of
             // the unit's 64-byte packets per millisecond; others take 3-4 times more.
             log("Tip: this USB port is slow for the unit. A port on another USB controller can be \
@@ -183,7 +199,7 @@ impl<F: Flash> Session<F> {
         }
         // The read is checked against the loader's CRC32 of the whole flash,
         // computed on the chip in under a second (a loader without it: read again).
-        match dev.crc32(0, FLASH_SIZE)? {
+        match dev.crc32(0, size)? {
             Some(c) if c == crc32(&a) => log("Checked: the chip's CRC32 of the flash matches the read".into()),
             check => {
                 if check.is_some() {
@@ -191,7 +207,7 @@ impl<F: Flash> Session<F> {
                 } else {
                     log("Reading it again to compare".into());
                 }
-                let b = dev.read(0, FLASH_SIZE, &mut |d| progress(d, FLASH_SIZE))?;
+                let b = dev.read(0, size, &mut |d| progress(d, size))?;
                 if a != b || check.is_some_and(|c| c != crc32(&b)) {
                     return refuse("two reads of the flash differ: the USB connection is unreliable. Nothing was written. \
                                    Try another cable or port, without a hub.");
@@ -200,7 +216,7 @@ impl<F: Flash> Session<F> {
         }
         let analysis = Analysis::new(&a, Some(dev.flash_id()), dev.chip_key());
         let unit_id = dev.unique_id();
-        Ok(Session { dev, flash: a, analysis, backup_dir, recovery: None, unverified: [false; FLASH_SIZE / SECTOR],
+        Ok(Session { dev, flash: a, analysis, backup_dir, recovery: None, unverified: vec![false; size / SECTOR],
                      board_override: None, unit_id, display: false })
     }
 
@@ -216,7 +232,7 @@ impl<F: Flash> Session<F> {
     /// the unit has the stock bootloader, a model known for certain, and a flash
     /// chip m-bootloader runs on.
     pub fn bootloader_suggestion(&self) -> Option<&'static str> {
-        let board = self.board()?;
+        let board = self.board().filter(|b| b.chip == Chip::Ac791n)?;
         let certain = self.analysis.certain || self.board_override.is_some();
         (self.analysis.bootloader == BootKind::Stock && certain && flash_tested(self.dev.flash_id())).then_some(board.menu_key)
     }
@@ -228,7 +244,13 @@ impl<F: Flash> Session<F> {
             ("bootloader", self.analysis.bootloader_text.clone()),
             ("firmware", self.analysis.firmware_text.clone()),
             ("app", self.analysis.app_status.text().to_string()),
-            ("chip key", format!("0x{:04X}", self.dev.chip_key())),
+            ("chip key", if self.dev.chip() == Chip::Br25 {
+                // its key register can't be read: the one the firmware decrypts with
+                format!("0x{:04X} ({})", self.dev.chip_key(),
+                        if self.analysis.app_status == AppStatus::Ok { "the firmware decrypts with it" } else { "assumed" })
+            } else {
+                format!("0x{:04X}", self.dev.chip_key())
+            }),
             ("flash", format!("0x{:06X}", self.dev.flash_id())),
             ("unit id", self.unit_id.clone().unwrap_or_else(|| "–".into())),
             ("loader", self.dev.loader()),
@@ -238,14 +260,14 @@ impl<F: Flash> Session<F> {
     /// Show our screens on the unit's own display, if the loader can and the
     /// model (which says where the display is wired) is known.
     pub fn show_on_unit(&mut self) {
-        let Some(board) = self.board() else { return };
+        let Some(board) = self.board().filter(|b| b.display) else { return };
         if self.board_override.is_none() && !self.analysis.certain {
             return;
         }
         self.dev.show(Show::On(if board.key == "fm1" { 1 } else { 2 }));
         self.display = true;
         let firmware = screen_text(&self.analysis.firmware_text);
-        self.screen(&[(1, " M-FLASHER", MINT), (3, " CONNECTED", WHITE), (5, &format!(" {}", screen_text(board.name)), LAV),
+        self.screen(&[(1, " M-PAD-FLASHER", MINT), (3, " CONNECTED", WHITE), (5, &format!(" {}", screen_text(board.name)), LAV),
                       (6, &format!(" {firmware}"), LAV), (12, " READY", MINT)]);
     }
 
@@ -305,7 +327,7 @@ impl<F: Flash> Session<F> {
         }
         let sha: String = Sha256::digest(&self.flash).iter().map(|b| format!("{b:02x}")).collect();
         json += &format!("  \"sha256\": \"{sha}\",\n");
-        json += &format!("  \"saved\": \"{stamp}\",\n  \"tool\": \"m-flasher {}\"\n}}\n", env!("CARGO_PKG_VERSION"));
+        json += &format!("  \"saved\": \"{stamp}\",\n  \"tool\": \"m-pad-flasher {}\"\n}}\n", env!("CARGO_PKG_VERSION"));
         Backup { image: self.flash.clone(), json, stem: self.backup_stem_at(&stamp) }
     }
 
@@ -339,33 +361,42 @@ impl<F: Flash> Session<F> {
     /// this unit's are known, they decide whether it is this unit's backup.
     /// keep_bootloader: the boot area is not restored (a newer bootloader kept).
     pub fn plan_restore(&self, data: &[u8], backup_unit: Option<&str>, keep_bootloader: bool) -> Result<Plan, Error> {
-        if data.len() != FLASH_SIZE {
-            return refuse(format!("not a full backup: {} bytes, {FLASH_SIZE} expected", data.len()));
+        let size = self.flash.len();
+        if data.len() != size {
+            return refuse(format!("not a full backup of this unit's {} KiB of flash: {} bytes, {size} expected",
+                                  size / 1024, data.len()));
         }
-        let backup = Analysis::new(data, None, CHIP_KEY);
+        let pocket = self.dev.chip() == Chip::Br25;
+        // a Pocket's boot area is its first sector, the header and boot table:
+        // the firmware it starts goes with it
+        let keep_bootloader = keep_bootloader && !pocket;
+        let backup = Analysis::new(data, None, self.dev.chip_key());
         let board = self.board();
         if let (Some(a), Some(b)) = (backup.board, board) {
             if a.key != b.key {
                 return refuse(format!("this backup is from a {}, the connected unit is a {}", a.name, b.name));
             }
         }
-        let factory: &[(usize, usize)] = board.map(|b| b.factory).unwrap_or(&[(0xFF000, FLASH_SIZE)]);
+        let factory: &[(usize, usize)] = board.map(|b| b.factory)
+            .unwrap_or(if pocket { &[crate::pocket::FACTORY] } else { &[(0xFF000, FLASH_SIZE)] });
+        // what tells the units apart (a Pocket: its calibration only)
+        let identity: &[(usize, usize)] = if pocket { &[crate::pocket::IDENTITY] } else { factory };
         let same_unit = match (backup_unit, self.unit_id.as_deref()) {
             (Some(b), Some(u)) => b == u,
-            _ => factory.iter().all(|&(a, b)| data[a..b] == self.flash[a..b] || self.flash[a..b].iter().all(|&x| x == 0xFF)),
+            _ => identity.iter().all(|&(a, b)| data[a..b] == self.flash[a..b] || self.flash[a..b].iter().all(|&x| x == 0xFF)),
         };
         let (mut notes, mut warnings) = (vec![], vec![]);
         let allowed = if same_unit {
             if !keep_bootloader {
                 notes.push("The whole flash is restored, the bootloader included.".into());
             }
-            for &(a, b) in factory {
+            for &(a, b) in identity {
                 if data[a..b] != self.flash[a..b] {
                     warnings.push(format!("This unit's factory data at {} is blank; the backup's is restored. \
                                            Use only a backup of this unit.", ranges_text(&[(a, b)])));
                 }
             }
-            vec![(0, FLASH_SIZE)]
+            vec![(0, size)]
         } else {
             let mut fs = factory.to_vec();
             fs.sort();
@@ -376,8 +407,8 @@ impl<F: Flash> Session<F> {
                 }
                 at = b;
             }
-            if at < FLASH_SIZE {
-                allowed.push((at, FLASH_SIZE));
+            if at < size {
+                allowed.push((at, size));
             }
             warnings.push(format!("This backup {} another unit: its factory data ({}: calibration, Bluetooth address) is \
                                    not restored, this unit keeps its own.",
@@ -403,7 +434,19 @@ impl<F: Flash> Session<F> {
         Plan::new("Restore a backup".into(), &self.flash, target, allowed, notes, warnings)
     }
 
+    /// The Pocket has no firmware packages and no m-bootloader: its firmware is
+    /// installed over MIDI, from Pocket Pad FM-1's install page.
+    fn refuse_on_pocket(&self) -> Result<(), Error> {
+        if self.dev.chip() == Chip::Br25 {
+            return refuse("on the SMC-PAD Pocket and the Starrypad Mini, M-Pad-Flasher backs up and restores the whole flash. \
+                           Install Pocket Pad FM-1 from its install page (substatica.github.io/pocket-pad-fm1), or restore \
+                           a backup.");
+        }
+        Ok(())
+    }
+
     pub fn plan_firmware(&self, raw: &[u8]) -> Result<Plan, Error> {
+        self.refuse_on_pocket()?;
         let pkg = Package::parse(raw).map_err(|e| Error::Refused(e.0))?;
         let board = self.need_board()?;
         if !board.models.contains(&pkg.model()) {
@@ -530,6 +573,7 @@ impl<F: Flash> Session<F> {
     /// Our bundled bootloader (`boot` None), a given uboot.boot, or the stock one
     /// from a package's boot area.
     pub fn plan_bootloader(&self, boot: Option<&[u8]>, package: Option<&[u8]>) -> Result<Plan, Error> {
+        self.refuse_on_pocket()?;
         let board = self.need_board()?;
         // the package's whole boot area, with the stock bootloader the
         // configuration it reads: the unit's may have been cut short
@@ -641,7 +685,7 @@ impl<F: Flash> Session<F> {
         self.screen(&[(3, what, WHITE), (5, " WRITING", WHITE), (6, "", WHITE), (12, " DO NOT SWITCH OFF", AMBER)]);
         // The recovery pair already has the original labels.
         self.mark_partial();
-        let (mut done, mut shown) = (0usize, usize::MAX);
+        let (mut done, mut shown, mut by_crc) = (0usize, usize::MAX, true);
         for (a, b) in plan.runs() {
             let want = &plan.target[a..b];
             let pending = &mut self.unverified[a / SECTOR..b / SECTOR];
@@ -668,7 +712,10 @@ impl<F: Flash> Session<F> {
                         event(Event::Verify(b));
                         c == crc32(want)
                     }
-                    None => self.dev.read(a, b - a, &mut |n| event(Event::Verify(a + n)))? == want,
+                    None => {
+                        by_crc = false;
+                        self.dev.read(a, b - a, &mut |n| event(Event::Verify(a + n)))? == want
+                    }
                 };
                 if ok {
                     break;
@@ -704,7 +751,7 @@ impl<F: Flash> Session<F> {
             return Ok(());
         }
         self.screen(&[(5, " DONE - VERIFIED", MINT), (13, &format!(" {total} SECTORS OK"), MINT), (12, " SWITCH OFF AND ON", WHITE)]);
-        log(if self.dev.loader().starts_with("M-Flasher") {
+        log(if by_crc {
             "Done: everything written is verified (the chip's CRC32 matches)".into()
         } else {
             "Done: everything written was read back and matches".into()
@@ -770,7 +817,7 @@ impl Backup {
     }
 }
 
-/// Reserve both names before writing anything. A second M-Flasher can
+/// Reserve both names before writing anything. A second M-Pad-Flasher can
 /// race us, and the native dialog only knows about the .bin, not the .json.
 fn create_backup_files(path: &Path) -> Result<Option<(std::fs::File, std::fs::File)>, Error> {
     let create = |p: &Path| match std::fs::File::create_new(p) {
@@ -820,6 +867,69 @@ fn json_text<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let quoted = format!("\"{key}\"");
     let rest = json[json.find(&quoted)? + quoted.len()..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
     rest.split('"').next()
+}
+
+/// The flash image in a backup file: M-Pad-Flasher's .bin (checked against its
+/// .json), or the ZIP Pocket Pad FM-1's install page saves (raw.bin, checked
+/// against the SHA-256 in its info.json).
+pub fn read_backup(path: &Path) -> Result<Vec<u8>, Error> {
+    let data = std::fs::read(path).map_err(|e| Error::Io(format!("cannot read {}: {e}", path.display())))?;
+    if !data.starts_with(b"PK\x03\x04") {
+        check_backup_file(path, &data)?;
+        return Ok(data);
+    }
+    let files = unzip(&data).map_err(|e| Error::Refused(format!("{} cannot be read as a ZIP: {e}", path.display())))?;
+    let file = |n: &str| files.iter().find(|(name, _)| name.rsplit('/').next() == Some(n)).map(|(_, d)| d);
+    let (Some(raw), Some(info)) = (file("raw.bin"), file("info.json")) else {
+        return refuse(format!("{} is not a backup from Pocket Pad FM-1's install page: it has no raw.bin and info.json",
+                              path.display()));
+    };
+    let info = String::from_utf8_lossy(info);
+    let sha: String = Sha256::digest(raw).iter().map(|b| format!("{b:02x}")).collect();
+    match json_text(&info, "raw.bin") {
+        Some(saved) if saved.eq_ignore_ascii_case(&sha) => {}
+        Some(_) => return refuse(format!("the raw.bin in {} does not match the checksum it was saved with: the backup \
+                                          is damaged", path.display())),
+        None => return refuse(format!("the info.json in {} has no checksum for raw.bin", path.display())),
+    }
+    // (one made after Pocket Pad FM-1 was installed holds it, not the factory firmware: a backup all the same)
+    Ok(raw.clone())
+}
+
+/// (name, bytes) of a ZIP's files: stored, or deflated.
+fn unzip(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let u16_at = |i: usize| zip.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or("cut short");
+    let u32_at = |i: usize| zip.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or("cut short");
+    // the end of the central directory, from the back
+    let end = (0..zip.len().saturating_sub(21)).rev().find(|&i| zip[i..i + 4] == [0x50, 0x4B, 0x05, 0x06])
+        .ok_or("no central directory")?;
+    let (count, mut at) = (u16_at(end + 10)? as usize, u32_at(end + 16)? as usize);
+    let mut out = vec![];
+    for _ in 0..count {
+        if u32_at(at)? != 0x0201_4B50 {
+            return Err("a damaged central directory".into());
+        }
+        let (method, size, len) = (u16_at(at + 10)?, u32_at(at + 20)? as usize, u32_at(at + 24)? as usize);
+        let (n, extra, comment) = (u16_at(at + 28)? as usize, u16_at(at + 30)? as usize, u16_at(at + 32)? as usize);
+        let local = u32_at(at + 42)? as usize;
+        let name = String::from_utf8_lossy(zip.get(at + 46..at + 46 + n).ok_or("cut short")?).into_owned();
+        at += 46 + n + extra + comment;
+        if u32_at(local)? != 0x0403_4B50 {
+            return Err(format!("{name}: a damaged entry"));
+        }
+        let start = local + 30 + u16_at(local + 26)? as usize + u16_at(local + 28)? as usize;
+        let body = zip.get(start..start + size).ok_or("cut short")?;
+        let data = match method {
+            0 => body.to_vec(),
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(body, 1 << 24).map_err(|e| format!("{name}: {e:?}"))?,
+            m => return Err(format!("{name}: compression method {m}")),
+        };
+        if data.len() != len {
+            return Err(format!("{name}: {} bytes, {len} expected", data.len()));
+        }
+        out.push((name, data));
+    }
+    Ok(out)
 }
 
 /// Checks a backup file against the SHA-256 saved with it in its .json. No

@@ -1,14 +1,15 @@
 [package]
-name = "m-flasher"
+name = "m-pad-flasher"
 version = "0.13.0"
 edition = "2024"
-description = "Back up, restore and install firmware/bootloaders on the M-VAVE FM-1 and SMK-37 through the chip's USB download mode"
+description = "Back up, restore and install firmware/bootloaders on the M-VAVE FM-1 and SMK-37, and back up and restore the SMC-PAD Pocket / Starrypad Mini, through the chip's USB download mode"
 license = "MIT"
 build = "build.rs"
 
 [dependencies]
 rfd = "0.18"
 sha2 = "0.11"
+miniz_oxide = "0.8" # the install page's backups: ZIPs a ZIP tool may have deflated
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 skrifa = "0.50"
 lyon_tessellation = "1"

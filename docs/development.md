@@ -2,15 +2,15 @@
 
 The JieLi AC791N's mask ROM has a USB download mode (UBOOT1.00): the chip
 shows up as a USB mass-storage device that takes vendor SCSI commands to
-write its RAM and jump into it. M-Flasher writes a flash loader into RAM and
+write its RAM and jump into it. M-Pad-Flasher writes a flash loader into RAM and
 starts it; the loader then reads, erases and writes the SPI flash. The loader
 comes from [m-bootloader](https://github.com/jvitkauskas/m-bootloader), which
 also specifies its commands. If another tool's loader is already running,
-M-Flasher asks for the unit to be switched off and on. The protocol follows
+M-Pad-Flasher asks for the unit to be switched off and on. The protocol follows
 [jl-uboot-tool](https://github.com/kagaimiq/jl-uboot-tool) by kagaimiq.
 
 The loader takes the flash's size from its ID once, when it starts, and without
-one refuses every read. M-Flasher reuses a loader that is already running, so
+one refuses every read. M-Pad-Flasher reuses a loader that is already running, so
 it checks for that with a small read, and starts a new one in the other slot
 once before giving up with the ID the chip now gives.
 
@@ -56,7 +56,7 @@ flash loader, the m-bootloader builds and the fonts are all inside it.
 | `src/ops.rs` | the actions and their safety rules |
 | `src/controller.rs` | the window's logic, in background threads |
 | `src/ui.rs` | the window: the panel and the flash map |
-| `src/wordmark.rs` | the striped "M-FLASHER" lettering |
+| `src/wordmark.rs` | the striped "M-PAD-FLASHER" lettering |
 | `src/cli.rs` | the command line, including `run-ram` |
 | `data/` | the bundled flash loader and m-bootloader builds, from its [releases](https://github.com/jvitkauskas/m-bootloader/releases) ([NOTICE](../data/NOTICE.md)) |
 | `assets/` | fonts and the window icon ([README](../assets/README.md)) |
@@ -69,7 +69,7 @@ CI updates to stable Rust before building on each platform. To use the
 same toolchain locally, run `rustup update stable`.
 
 ```sh
-cargo build --release          # target/release/m-flasher
+cargo build --release          # target/release/m-pad-flasher
 cargo test --release           # FLASHER_TEST_DATA=DIR adds the tests with real flash images
 ```
 
@@ -100,8 +100,8 @@ their SVGs.
 ## Tested
 
 FM-1s sold from late 2026 have a UCUN UC25HQ80 flash (`0xB36014`) in place of the
-Puya P25Q80H (`0x856014`). Owners report backups and restores with M-Flasher on
-it, and many report m-bootloader working on it, so M-Flasher no longer warns about
+Puya P25Q80H (`0x856014`). Owners report backups and restores with M-Pad-Flasher on
+it, and many report m-bootloader working on it, so M-Pad-Flasher no longer warns about
 it. Early on, one unit did not start after m-bootloader 1.1 or 1.2 was installed,
 and why is not known ([#13](https://github.com/jvitkauskas/m-flasher/issues/13)).
 Some SMK-37 Elites sold from late 2026 have it too, in place of the `0xEB6014` flash:
@@ -120,9 +120,9 @@ m-bootloader 2.0 and newer do not read the boot configuration, so installing the
 keeps only the 34-byte chip-key record, and they may use the room up to there. 2.1 adds
 the five settings 1.3 and older require, at `0x3FA0`, so that those start if installed
 later; 2.0 had only the record, at `0x3FDC`. The ROM loads a full-size image on an FM-1
-and an SMK-37. Build `2.4-395e6cc`, on an FM-1 and an SMK-37 Pro: installing it with M-Flasher, firmware with a flipped bit, an erased sector or no app at all caught each time with MIDI mode opening by itself, **Boot anyway** starting it once, and download mode asked for from MIDI mode. Build `2.3-6bc8f45`, on an SMK-37 Pro: its package from the stock bootloader through the firmware's update route, MIDI mode opening by itself and a web install from it, and installing with M-Flasher; on an FM-1, the same bootloader code at `0c24142`. Build `2.2-64f7c9c`, on the same two units: installing it, an official 016 update, its MIDI mode and RAM stage, and on the FM-1 M-UPGRADE. Build `2.1-861e43d`, on the same two units: 1.2 and 1.3 installed over it
+and an SMK-37. Build `2.4-395e6cc`, on an FM-1 and an SMK-37 Pro: installing it with M-Pad-Flasher, firmware with a flipped bit, an erased sector or no app at all caught each time with MIDI mode opening by itself, **Boot anyway** starting it once, and download mode asked for from MIDI mode. Build `2.3-6bc8f45`, on an SMK-37 Pro: its package from the stock bootloader through the firmware's update route, MIDI mode opening by itself and a web install from it, and installing with M-Pad-Flasher; on an FM-1, the same bootloader code at `0c24142`. Build `2.2-64f7c9c`, on the same two units: installing it, an official 016 update, its MIDI mode and RAM stage, and on the FM-1 M-UPGRADE. Build `2.1-861e43d`, on the same two units: 1.2 and 1.3 installed over it
 start firmware, and it gives the same boot area over 2.0's configuration as over
-stock's, and through M-UPGRADE. Build `2.0-c43a32f`, the same bootloader code: installing with M-Flasher over 1.3 and with
+stock's, and through M-UPGRADE. Build `2.0-c43a32f`, the same bootloader code: installing with M-Pad-Flasher over 1.3 and with
 M-UPGRADE over 1.2, stock firmware, official 016 updates and Baud Girl's installer,
 which restore the full configuration, and browser installers from running firmware
 and from MIDI mode, which leave the boot area alone. On the FM-1 also M-UPGRADE from
@@ -130,7 +130,7 @@ the stock bootloader, giving the same boot area as over 1.2, and on macOS and Wi
 putting stock back and installing it again. An SMK-37 on firmware 900 refuses
 M-VAVE's update at `FAILED -5`, and M-UPGRADE refuses an equal version, so its 016
 update there used a copy of the package labelled `099`. The stock bootloader reads the
-keys, so it goes back with its package's whole boot area. Older M-Flasher versions
+keys, so it goes back with its package's whole boot area. Older M-Pad-Flasher versions
 keep the unit's configuration when putting it back, so do not use them for that
 on such a unit.
 
@@ -148,7 +148,7 @@ firmware of the FM-1 (015), the SMK-37 Pro and the SMK-37 Elite (016).
 Windows and macOS not yet tried.
 
 FM-1 016 compatibility has been checked with the vendor package and simulated
-flash, and installing 016 with M-Flasher has been tested on a unit.
+flash, and installing 016 with M-Pad-Flasher has been tested on a unit.
 
 Fame MiniFM support comes from comparing its
 [`MiniFM_016` package](https://images.musicstore.de/assets/downloads/fame/Fame-Mini-FM/MiniFM.zip)
