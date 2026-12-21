@@ -24,9 +24,11 @@ and pick the M-Pad-Flasher entry:
 Please open an issue with the threat's name.
 
 **macOS** (Apple silicon: 11 or newer; Intel: 10.13 High Sierra or newer). Open
-`M-Pad-Flasher-…-macos.dmg` and drag M-Pad-Flasher to Applications. The first time
-macOS asks whether to open an app downloaded from the Internet: **Open**. When
-the app finds the unit:
+`M-Pad-Flasher-…-macos.dmg` and drag M-Pad-Flasher to Applications. The app is
+not signed with an Apple Developer ID nor notarized, so macOS refuses it the
+first time: click **Done**, then in **System Settings → Privacy & Security**
+choose **Open Anyway** next to M-Pad-Flasher and confirm (on macOS 14 and
+older, Control-click the app and choose **Open**). When the app finds the unit:
 
 - it asks for your password in the system's dialog: only an administrator may
   take a USB device from macOS's disk driver;

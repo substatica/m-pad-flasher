@@ -7,6 +7,7 @@
 **Free for Windows, macOS and Linux.** A fork of
 [M-Flasher](https://github.com/jvitkauskas/m-flasher) by Julius Vitkauskas that
 adds the **M-VAVE SMC-PAD Pocket** and its twin, the **Donner Starrypad Mini**.
+M-Pad-Flasher 1.0.0 is M-Flasher 0.13.0 with the pads added.
 
 Back up, restore and reinstall the firmware of an **M-VAVE FM-1** (or its
 rebranded twin, the **Fame MiniFM**) or **SMK-37 Pro / Elite** over USB, and

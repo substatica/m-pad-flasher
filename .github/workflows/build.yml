@@ -224,10 +224,10 @@ jobs:
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
         run: |
-          # a release is never published unsigned: the app says it is signed
+          # M-Pad-Flasher has no Developer ID: its releases are signed ad-hoc,
+          # as the app and docs/usage.md say
           if [ -z "$MACOS_CERTIFICATE" ] && [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "::error::MACOS_CERTIFICATE is not set: a release must be signed and notarized"
-            exit 1
+            echo "::warning::MACOS_CERTIFICATE is not set: the release's app is signed ad-hoc, not notarized"
           fi
           if [ -z "$MACOS_CERTIFICATE" ] || [ "$GITHUB_EVENT_NAME" != push ]; then
             echo "signing: ad-hoc, the app stays unsigned"
